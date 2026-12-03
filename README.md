@@ -92,6 +92,9 @@ Available skills can be activated by agents based on defined triggers and contex
 - [Security Skills](skills/README.md#111-security-skills)
   > Security audit workflows with coverage planning, independent verification, structured findings, and report validators.
 
+- [Git Skills](skills/README.md#112-git-skills)
+  > Create and validate Git branch names using the Conventional Branch specification.
+
 ## 2. Contribution
 
 [CONTRIBUTING.md](CONTRIBUTING.md) provides guidance and instructions for contributing to the project.

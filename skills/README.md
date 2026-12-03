@@ -42,6 +42,8 @@ Modular Agent Skills capabilities for AI agents to perform specific tasks within
     - [1.10.5. Python Benchmark Testing](#1105-python-benchmark-testing)
   - [1.11. Security Skills](#111-security-skills)
     - [1.11.1. Security Audit](#1111-security-audit)
+  - [1.12. Git Skills](#112-git-skills)
+    - [1.12.1. Conventional Branch](#1121-conventional-branch)
 - [2. References](#2-references)
 
 ## 1. Agent Skills
@@ -620,6 +622,26 @@ External MIT-licensed Agent Skill from [Cloudflare](https://github.com/cloudflar
 
     ```bash
     make security-audit-test
+    ```
+
+### 1.12. Git Skills
+
+#### 1.12.1. Conventional Branch
+
+[Conventional Branch](conventional-branch/SKILL.md)
+
+Creates Git branches and checks branch names against the Conventional Branch 1.1.0 specification. The [upstream skill](https://github.com/conventional-branch/conventional-branch/blob/954824146fb7dbee1279ff289a61e33e41c4d7d5/skills/conventional-branch/SKILL.md) is published by the Conventional Branch Contributors under [CC BY 4.0](conventional-branch/LICENSE).
+
+1. Installation
+
+    ```bash
+    npx skills add sentenz/skills --skill conventional-branch
+    ```
+
+2. Invocation
+
+    ```plaintext
+    Use the conventional-branch skill to create a branch for adding CSV export.
     ```
 
 ## 2. References
