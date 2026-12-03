@@ -630,7 +630,7 @@ External MIT-licensed Agent Skill from [Cloudflare](https://github.com/cloudflar
 
 [Conventional Branch](conventional-branch/SKILL.md)
 
-Creates Git branches and checks branch names against the Conventional Branch 1.1.0 specification. The [upstream skill](https://github.com/conventional-branch/conventional-branch/blob/954824146fb7dbee1279ff289a61e33e41c4d7d5/skills/conventional-branch/SKILL.md) is published by the Conventional Branch Contributors under [CC BY 4.0](conventional-branch/LICENSE).
+The external [Conventional Branch](https://github.com/conventional-branch/conventional-branch/blob/954824146fb7dbee1279ff289a61e33e41c4d7d5/skills/conventional-branch/SKILL.md) skill creates Git branches and checks branch names against the Conventional Branch specification.
 
 1. Installation
 
@@ -641,7 +641,7 @@ Creates Git branches and checks branch names against the Conventional Branch 1.1
 2. Invocation
 
     ```plaintext
-    Use the conventional-branch skill to create a branch for adding CSV export.
+    Create a branch for adding CSV export buy using the conventional-branch skill. 
     ```
 
 ## 2. References
