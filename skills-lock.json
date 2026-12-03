@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "conventional-branch": {
+      "source": "conventional-branch/conventional-branch",
+      "sourceType": "github",
+      "skillPath": "skills/conventional-branch/SKILL.md",
+      "computedHash": "fe03f2bbdbb1e6c74642b4c161e47a22e489ce69802353b87dc9cc1cad48f1aa"
+    },
     "dependabot": {
       "source": "github/awesome-copilot",
       "sourceType": "github",
