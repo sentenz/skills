@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.22.0](https://github.com/sentenz/skills/compare/v1.21.3...v1.22.0) (2026-12-03)
+
+### Features
+
+* **skills:** add external Agent Skill for Conventional Branch ([#172](https://github.com/sentenz/skills/issues/172)) ([41f3b73](https://github.com/sentenz/skills/commit/41f3b7374b0c28d7709066df65851cfa85ed71a6))
+
 ## [1.21.3](https://github.com/sentenz/skills/compare/v1.21.2...v1.21.3) (2026-11-21)
 
 ### Bug Fixes
