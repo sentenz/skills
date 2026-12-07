@@ -28,7 +28,7 @@ jobs:
 
       - name: Run Semantic Release
         id: release
-        uses: sentenz/actions/semantic-release@8e2d77bd7bd0c72d8a87d770b7eb8135e29d3c17 # 1.8.2
+        uses: sentenz/actions/semantic-release@5635c2cfa0b3fc472fea74ad835ed99cba180872 # 1.8.4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           semantic-version: "latest"
@@ -36,7 +36,7 @@ jobs:
 
       - name: Run SBOM Generation (CycloneDX)
         if: steps.release.outputs.new-release-published == 'true'
-        uses: sentenz/actions/trivy@8e2d77bd7bd0c72d8a87d770b7eb8135e29d3c17 # 1.8.2
+        uses: sentenz/actions/trivy@5635c2cfa0b3fc472fea74ad835ed99cba180872 # 1.8.4
         with:
           scan-type: sbom-generate
           scan-target: "."
@@ -45,7 +45,7 @@ jobs:
 
       - name: Run SBOM Generation (SPDX)
         if: steps.release.outputs.new-release-published == 'true'
-        uses: sentenz/actions/trivy@8e2d77bd7bd0c72d8a87d770b7eb8135e29d3c17 # 1.8.2
+        uses: sentenz/actions/trivy@5635c2cfa0b3fc472fea74ad835ed99cba180872 # 1.8.4
         with:
           scan-type: sbom-generate
           scan-target: "."
@@ -54,7 +54,7 @@ jobs:
 
       - name: Publish SBOM artifacts
         if: steps.release.outputs.new-release-published == 'true'
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: v${{ steps.release.outputs.new-release-version }}
           files: |
