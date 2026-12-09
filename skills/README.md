@@ -355,7 +355,7 @@ External Agent Skill from [GitHub Awesome-Copilot](https://github.com/github/awe
 
 [Container Hardened Images (CHI)](container-hardened-images/SKILL.md)
 
-Creates and audits hardened Linux container images. Covers base image selection, digest pinning, non-root execution, file permissions, build secrets, runtime checks, and supply-chain evidence for each target platform.
+The skill defines practices for creating and auditing hardened Linux container images, including base image selection, digest pinning, non-root execution, file permissions, build secrets, runtime checks, and supply-chain evidence for each target platform.
 
 1. Installation
 
