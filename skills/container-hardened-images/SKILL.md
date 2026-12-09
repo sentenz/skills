@@ -30,7 +30,7 @@ The workload contract establishes the scope of the review and the compatibility 
 
 ## 2. Choose and Pin Inputs
 
-Input selection and digest pinning establish workload compatibility and traceability to approved build inputs. The [Runtime Selection and Build Patterns](references/build-patterns.md) reference provides a runtime selection matrix, a Go multi-stage build, alternative final stages, and private dependency guidance.
+Input selection and digest pinning establish workload compatibility and traceability to approved build inputs. The [Runtime Selection and Build Patterns](references/build-patterns.md) reference provides a runtime selection matrix, a representative multi-stage build example in Go, alternative final stages, and private dependency guidance. The build patterns apply independently of programming language and toolchain.
 
 - Base Image Selection
   > Select a supported base image with the fewest unnecessary components. Image size alone does not reliably indicate attack surface. Verify musl compatibility for Alpine, the specific Distroless variant for dynamic or language runtimes, and all required assets for `scratch`. Justify the retention of any shell, package manager, or diagnostic tool.

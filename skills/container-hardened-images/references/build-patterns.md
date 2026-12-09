@@ -38,7 +38,7 @@ This [`.dockerignore`](https://docs.docker.com/build/concepts/context/#dockerign
 
 Replace each digest placeholder with the 64 hexadecimal characters of the corresponding approved SHA-256 digest. The fragments are templates. Resolve and verify each input before proposing a buildable change. The distribution release illustrates one variant. Confirm upstream support and project policy at the time of use.
 
-Example: This [multi-stage build](https://docs.docker.com/build/building/multi-stage/) assumes a pure Go service with a committed `go.sum` and no cgo dependency. Use a builder index covering the build host and a runtime index covering the target platforms. For [cross-compilation](https://docs.docker.com/build/building/multi-platform/), declare target arguments in the build stage. Keep the final stage on the requested target. For cgo, use a matching toolchain and runtime or build natively.
+Example: The following [multi-stage build](https://docs.docker.com/build/building/multi-stage/) illustrates the pattern using a pure Go service with a committed `go.sum` and no cgo dependency. Go serves as a representative example rather than a language or toolchain requirement. Adapt the builder, runtime, and dependency handling to the workload. Use a builder index covering the build host and a runtime index covering the target platforms. For [cross-compilation](https://docs.docker.com/build/building/multi-platform/), declare target arguments in the build stage. Keep the final stage on the requested target. For cgo, use a matching toolchain and runtime or build natively.
 
 ```dockerfile
 FROM --platform=$BUILDPLATFORM golang@sha256:<builder-digest> AS builder
