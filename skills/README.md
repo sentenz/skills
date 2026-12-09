@@ -25,6 +25,7 @@ Modular Agent Skills capabilities for AI agents to perform specific tasks within
     - [1.5.2. GitHub Actions Hardening](#152-github-actions-hardening)
   - [1.6. Container Skills](#16-container-skills)
     - [1.6.1. Multi-Stage Dockerfile](#161-multi-stage-dockerfile)
+    - [1.6.2. Container Hardened Images (CHI)](#162-container-hardened-images-chi)
   - [1.7. Threat Modeling Skills](#17-threat-modeling-skills)
     - [1.7.1. TM7 Threat Model](#171-tm7-threat-model)
     - [1.7.2. Threat Modeling Analysis](#172-threat-modeling-analysis)
@@ -348,6 +349,24 @@ External Agent Skill from [GitHub Awesome-Copilot](https://github.com/github/awe
 
     ```plaintext
     Use the multi-stage-dockerfile skill to create an optimized multi-stage Dockerfile for this application.
+    ```
+
+#### 1.6.2. Container Hardened Images (CHI)
+
+[Container Hardened Images (CHI)](container-hardened-images/SKILL.md)
+
+Creates and audits hardened Linux container images. Covers base image selection, digest pinning, non-root execution, file permissions, build secrets, runtime checks, and supply-chain evidence for each target platform.
+
+1. Installation
+
+    ```bash
+    npx skills add sentenz/skills --skill container-hardened-images
+    ```
+
+2. Invocation
+
+    ```plaintext
+    Use the container-hardened-images skill to audit this Dockerfile and release pipeline for non-root execution, secret exposure, and missing provenance.
     ```
 
 ### 1.7. Threat Modeling Skills
