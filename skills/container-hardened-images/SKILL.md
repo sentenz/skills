@@ -30,11 +30,16 @@ The workload contract establishes the scope of the review and the compatibility 
 
 ## 2. Choose and Pin Inputs
 
-Use [build patterns](references/build-patterns.md) for the runtime selection matrix, a Go multi-stage build, alternative final stages and private dependencies.
+Input selection and digest pinning establish workload compatibility and traceability to approved build inputs. The [Runtime Selection and Build Patterns](references/build-patterns.md) reference provides a runtime selection matrix, a Go multi-stage build, alternative final stages, and private dependency guidance.
 
-1. Choose a supported base with the fewest unnecessary components. Image size alone does not reliably indicate attack surface. Check musl compatibility for Alpine, the precise Distroless variant for dynamic or language runtimes, and every required asset for `scratch`. Explain any retained shell, package manager or diagnostic tool.
-2. Pin each external builder, runtime and image source to an approved `@sha256:` digest. Exempt `scratch` and local stage aliases. Check resolved values and allowed overrides. A tag can move, and a digest alone cannot authenticate a publisher.
-3. For multiple architectures, select an approved index covering the required platforms and map its child manifests. Build the matching artifact for each target. If an approved digest is unavailable, state the unresolved input. Keep placeholders in clearly marked templates and out of deployable files.
+- Base Image Selection
+  > Select a supported base image with the fewest unnecessary components. Image size alone does not reliably indicate attack surface. Verify musl compatibility for Alpine, the specific Distroless variant for dynamic or language runtimes, and all required assets for `scratch`. Justify the retention of any shell, package manager, or diagnostic tool.
+
+- Digest Pinning
+  > Pin each external builder, runtime, and image source to an approved `@sha256:` digest. Exempt `scratch` and local stage aliases. Verify resolved values and permitted overrides. Tags are mutable, and a digest alone does not authenticate the publisher.
+
+- Multi-Platform Compatibility
+  > For multiple architectures, select an approved image index that covers the required platforms and map its child manifests. Build the corresponding artifact for each target platform. Report unresolved inputs when approved digests are unavailable. Restrict placeholders to explicitly identified templates and exclude them from deployable files.
 
 ## 3. Isolate the Build
 
