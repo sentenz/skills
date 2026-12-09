@@ -366,7 +366,11 @@ Creates and audits hardened Linux container images. Covers base image selection,
 2. Invocation
 
     ```plaintext
-    Audit this Dockerfile and release pipeline for non-root execution, secret exposure, and missing provenance usin the container-hardened-images skill.
+    Create a hardened Dockerfile for this application using the container-hardened-images skill. Use a multi-stage build, pin base images by digest, and run the application as a non-root user.
+    ```
+
+    ```plaintext
+    Audit this Dockerfile and release pipeline for non-root execution, secret exposure, and missing provenance using the container-hardened-images skill.
     ```
 
 ### 1.7. Threat Modeling Skills
