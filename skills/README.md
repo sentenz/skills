@@ -1,4 +1,4 @@
-8# Skills
+# Skills
 
 Modular Agent Skills capabilities for AI agents to perform specific tasks within a project. Skills enhance the functionality of AI agents by providing specialized context knowledge and tools.
 
