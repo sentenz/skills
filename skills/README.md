@@ -1,4 +1,4 @@
-# Skills
+8# Skills
 
 Modular Agent Skills capabilities for AI agents to perform specific tasks within a project. Skills enhance the functionality of AI agents by providing specialized context knowledge and tools.
 
@@ -366,7 +366,7 @@ Creates and audits hardened Linux container images. Covers base image selection,
 2. Invocation
 
     ```plaintext
-    Use the container-hardened-images skill to audit this Dockerfile and release pipeline for non-root execution, secret exposure, and missing provenance.
+    Audit this Dockerfile and release pipeline for non-root execution, secret exposure, and missing provenance usin the container-hardened-images skill.
     ```
 
 ### 1.7. Threat Modeling Skills
