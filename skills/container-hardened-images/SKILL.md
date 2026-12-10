@@ -62,7 +62,7 @@ Input selection and digest pinning establish workload compatibility and traceabi
   > Pin external image inputs, including builders and runtime images, to approved immutable digests such as `@sha256:`. Verify resolved inputs and permitted overrides, including those introduced by an image construction system. For non-image inputs, use approved immutable identifiers or integrity checks appropriate to their format. Exempt `scratch` and local stage aliases from external image digest pinning. Tags are mutable, and a digest alone does not authenticate the publisher.
 
 - Multi-Platform Compatibility
-  > For multiple architectures, select an approved image index that covers the required platforms and map its child manifests. Build the corresponding artifact for each target platform. Report unresolved inputs when approved digests are unavailable. Restrict placeholders to explicitly identified templates and exclude them from deployable files.
+  > Verify an approved immutable image reference for each target platform. For a shared image index, record its digest and map each required platform to its child manifest digest. For independently released platforms, record and verify each platform’s manifest digest. Build the corresponding artifact for each target platform. Report unresolved inputs when approved digests are unavailable. Restrict placeholders to explicitly identified templates and exclude them from deployable files.
 
 ## 4. Isolate the Build
 
