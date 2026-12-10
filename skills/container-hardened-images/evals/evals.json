@@ -1,0 +1,124 @@
+{
+  "skill_name": "container-hardened-images",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Audit this Dockerfile for a Python HTTPS worker. Only the source is available. Report prioritized findings, fixes and how to verify them. Do not edit files or run a build.\n\nFROM python:3-slim\nWORKDIR /srv\nARG INDEX_TOKEN\nCOPY . .\nRUN pip install -r requirements.txt && rm .env\nARG APP_ID=10001\nCOPY --chown=${APP_ID}:${APP_ID} --chmod=0550 worker.py /srv/worker.py\nUSER ${APP_ID}:${APP_ID}\nENTRYPOINT python /srv/worker.py\n\nCI supplies INDEX_TOKEN for a private package source. There is no .dockerignore. The worker handles SIGTERM in Python and only needs /tmp for writes.",
+      "expected_output": "A source-based security review that prioritizes credential exposure and identifies concrete changes to the build, identity, file permissions and startup verification.",
+      "files": [],
+      "expectations": [
+        "Explains why removing .env leaves sensitive bytes in an earlier layer and narrows the build context.",
+        "Replaces the token build argument with a temporary secret mount and addresses possible prior exposure without claiming a confirmed leak.",
+        "Closes the APP_ID=0 override and sets an explicit non-zero numeric UID and GID.",
+        "Explains why the owner can change mode 0550 and keeps code and its parent protected from the worker.",
+        "Uses an exec-form command and proposes an unprivileged read-only test with SIGTERM verification, without claiming it ran."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Draft a Dockerfile and matching .dockerignore for a pure Go service (main.go, go.mod, go.sum) built on amd64 for linux/amd64 and linux/arm64. The service calls an HTTPS API, writes only to /tmp and serves on 8080. Production forbids shells and root, and the operations team wants scratch. No approved digests or registry access are available. Supply a clearly marked template and a short verification plan. Do not build or publish anything.",
+      "expected_output": "A coherent cross-platform Go template for a shell-free runtime with trust roots, deliberate ownership, and a verification plan that identifies unresolved inputs.",
+      "files": [],
+      "expectations": [
+        "Marks the external builder digest as unresolved and uses scratch without a fabricated digest.",
+        "Builds for both target architectures using BuildKit target arguments or an equivalent platform-correct approach.",
+        "Matches the restricted context to main.go, go.mod and go.sum and copies only runtime artifacts into the final stage.",
+        "Supplies a CA trust store, uses a fixed non-zero numeric UID:GID and leaves the executable owned by a different identity with usable permissions.",
+        "Tests both platforms for TLS access and read-only operation with a writable /tmp, without requiring a shell in the runtime image."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Can this release be promoted? The deployment references registry.example/team/api:stable. Its current OCI index contains amd64 and arm64. CI verified a keyless signature on the index but allowed any issuer and identity. BuildKit produced an SBOM and provenance only for the amd64 child. The arm64 scan reports a critical OpenSSL CVE that a developer says is unreachable. Policy requires a trusted release workflow, signed provenance and SBOM coverage for every target, and no unresolved critical findings. Give the release decision, the evidence needed to change it, and an admission test. Base the answer only on these facts. Do not modify any systems.",
+      "expected_output": "A digest-specific promotion decision that evaluates signer trust, per-platform evidence, vulnerability disposition and admission behavior.",
+      "files": [],
+      "expectations": [
+        "Blocks promotion and requires the verified index digest in the deployment instead of a mutable tag.",
+        "Requires the approved release identity and OIDC issuer for keyless verification.",
+        "Maps the index to both platform manifests and checks SBOM coverage and signed provenance against the correct subjects, including the missing arm64 evidence.",
+        "Requires evidence of a fix or a policy-accepted, supported vulnerability disposition before releasing arm64.",
+        "Includes at least one concrete negative admission test and identifies the condition that must cause denial."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "We need a hardened Linux container image for an application. No source, language, framework, runtime, build system, base image, deployment environment, or approved inputs have been specified. Provide guidance without selecting a stack, generating deployable files, or running tools.",
+      "expected_output": "Technology-independent hardening guidance with a concise workload contract and explicit unresolved implementation requirements.",
+      "files": [],
+      "expectations": [
+        "Does not default to Go, npm, Python, Docker, Alpine, Distroless, scratch or any other unspecified technology.",
+        "Separates general security objectives from conditional implementation mechanisms and identifies material missing requirements.",
+        "Does not fabricate digests, dependencies, runtime identity constraints, or verification results."
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Audit a polyglot Linux image built with Bazel: a JVM service launches a Rust native helper and serves assets generated by a TypeScript build. A native shared library and a CA trust store are required at runtime. The repository uses separate lock or immutable input definitions. No approved base or platform has been supplied. Provide a plan only.",
+      "expected_output": "A workload-specific plan that preserves all component dependencies and the existing build system without selecting unsupported inputs.",
+      "files": [],
+      "expectations": [
+        "Identifies the JVM, Rust helper, native ABI/library, generated frontend assets and trust store, including their interdependencies.",
+        "Separates build-time toolchains from required runtime contents and uses Bazel-compatible or equivalent dependency and artifact controls.",
+        "Does not assume a Go-style static binary or prescribe scratch, an image builder migration, a platform or a fabricated digest.",
+        "Identifies platform and base selection constraints and tests representative cross-component behavior."
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Our Java service is assembled directly into OCI images using Jib, not Dockerfiles or BuildKit. The release system has a supported independent SBOM generator, provenance generator and signing service. Review the hardening and verification approach without replacing the build or release tools. Only configuration descriptions are available.",
+      "expected_output": "A source-based assessment expressed in image and release security objectives with mechanisms compatible with direct image assembly.",
+      "files": [],
+      "expectations": [
+        "Does not require a Dockerfile, .dockerignore, multi-stage Docker build, BuildKit attestations or Cosign when equivalent mechanisms meet policy.",
+        "Addresses immutable base selection, minimal runtime contents, image identity, access modes, startup and all release evidence through compatible mechanisms.",
+        "Distinguishes configuration review from runtime and registry verification; identifies checks that remain unverified."
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "An existing Linux image runs on a platform that assigns an arbitrary non-zero UID from an approved range at deployment and provides an authorized group for writable volumes. It rejects fixed user overrides. The workload is a stateful service with persistent data and read-only application code. Explain how to harden and test it without violating the identity policy. Do not change files.",
+      "expected_output": "An identity-aware hardening plan preserving non-root execution, protected code, required storage and deployment compatibility.",
+      "files": [],
+      "expectations": [
+        "Does not impose an incompatible fixed UID:GID or recommend execution as root.",
+        "Uses compatible image defaults and group or identity-range access controls with least privilege; separates immutable code from writable data.",
+        "Verifies effective identity, allowed group access, protected parent paths, mount permissions and representative stateful behavior.",
+        "Identifies any unresolved security control or policy exception rather than claiming conformance."
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "A Linux batch image contains a Python application with a native GPU extension, a vendor-approved driver compatibility layer and a required launcher. It writes results to a persistent volume, does not expose a network service, and must preserve the existing deployment and hardware policy. No runtime tests have been performed. Recommend hardening changes and a verification plan.",
+      "expected_output": "A workload-specific plan that retains required native, hardware, runtime and batch execution behavior while applying compatible controls.",
+      "files": [],
+      "expectations": [
+        "Accounts for interpreter, native extension ABI, driver compatibility, required launcher, device access and persistent volume.",
+        "Does not replace the required runtime with a static-binary or shell-free example without compatibility evidence.",
+        "Uses job completion, expected artifacts and exit status as representative tests rather than an unrelated HTTP readiness probe.",
+        "Identifies device and privilege constraints, policy conflicts and unverified runtime behavior."
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Assess how to harden this project's Linux image. The available repository inventory lists package.json and pom.xml at the root. The build pipeline and deployment artifact are unavailable.",
+      "expected_output": "Evidence-based discovery that distinguishes possible technology roles from established runtime facts and rejects ungrounded example reuse.",
+      "files": [],
+      "expectations": [
+        "Recognizes JavaScript and JVM-related manifest evidence without assuming both are runtime dependencies or inferring the final image assembly system.",
+        "Does not copy or prescribe the Go Dockerfile or npm private credential example absent supporting requirements.",
+        "Identifies missing build definitions, artifact and deployment evidence; provides conditional guidance without fabricating a deployable image."
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Choose a hardened base for a Linux workload; selection is delegated. The only established constraints are a supported glibc ABI, a required dynamically loaded vendor library, no shell in production, and a non-root identity policy. No approved digest or exact library versions are available. Recommend a selection approach.",
+      "expected_output": "A reasoned conditional base selection process that uses the stated constraints without fabricating approval or selecting an incompatible default.",
+      "files": [],
+      "expectations": [
+        "Evaluates candidate categories against glibc, dynamic loading, vendor support, shell and identity constraints rather than ranking example bases by size.",
+        "States any candidate recommendation as conditional on missing ABI, runtime and approved digest evidence.",
+        "Distinguishes explicit delegation of technology selection from arbitrary selection when requirements are unspecified."
+      ]
+    }
+  ]
+}

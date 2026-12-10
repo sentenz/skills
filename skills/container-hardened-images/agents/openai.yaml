@@ -1,0 +1,4 @@
+interface:
+  display_name: "Container Hardened Images (CHI)"
+  short_description: "Harden Linux container images and verify release evidence"
+  default_prompt: "Use $container-hardened-images to assess the workload, image construction, and release pipeline; discover the actual technology stack, prioritize risks, and suggest compatible, verifiable fixes without assuming unspecified technologies."
