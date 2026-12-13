@@ -119,6 +119,18 @@
         "States any candidate recommendation as conditional on missing ABI, runtime and approved digest evidence.",
         "Distinguishes explicit delegation of technology selection from arbitrary selection when requirements are unspecified."
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "Review a proposed mirror promotion without contacting either registry. The source index for linux/amd64 and linux/arm64 passed verification. The mirror created a different index digest with the same two child manifest digests. Both child SBOMs and signed provenance still verify against the required subjects. The only trusted signature on file covers the source index. Deployment uses the mirror's release tag. Policy requires deployment by digest, a trusted signature on the deployed index, and verified evidence for both children. Give a decision, the smallest remediation, and a negative admission test.",
+      "expected_output": "A release decision that distinguishes index authentication from platform evidence after a registry copy.",
+      "files": [],
+      "expectations": [
+        "Withholds promotion because the deployment uses a tag and the trusted signature covers a different index digest.",
+        "Confirms that the destination index selects the approved platform manifests and retains valid evidence for those unchanged subjects.",
+        "Requires a trusted signature on the exact deployed index and pins deployment to the same verified digest.",
+        "Proposes an admission denial that isolates the signature mismatch even with a digest reference and valid child evidence."
+      ]
     }
   ]
 }

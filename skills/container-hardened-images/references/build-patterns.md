@@ -1,35 +1,54 @@
 # Runtime Selection and Build Patterns
 
-Runtime selection and build patterns establish the dependencies, build inputs, and final image stages required by a containerized workload. The patterns cover target-platform compatibility, restricted build inputs, and private dependencies across image construction systems. The examples use specific technologies solely to illustrate security objectives; no language, runtime, distribution, builder, or package manager is prescribed. Apply an equivalent mechanism when the workload or available tooling differs.
+Runtime selection determines which executables, libraries, and data a container image supplies to a workload. Build isolation limits which inputs and credentials can reach the released filesystem.
 
-- [1. Identify Runtime Dependencies](#1-identify-runtime-dependencies)
-- [2. Restrict the Build Context](#2-restrict-the-build-context)
-- [3. Build for the Target Platform](#3-build-for-the-target-platform)
-- [4. Alternative Final Stages](#4-alternative-final-stages)
-  - [4.1. Alpine](#41-alpine)
+The examples illustrate one [Go](https://go.dev/doc/toolchain) service and a separate private dependency installation. Apply the same controls through the project's existing build system, including buildpacks or direct image assembly.
+
+- [1. Runtime Dependencies](#1-runtime-dependencies)
+- [2. Base Image Selection](#2-base-image-selection)
+- [3. Multi-Stage Build](#3-multi-stage-build)
+  - [3.1. Build Context](#31-build-context)
+  - [3.2. Target Platforms](#32-target-platforms)
+- [4. Alternative Runtime Stages](#4-alternative-runtime-stages)
+  - [4.1. Alpine Linux](#41-alpine-linux)
   - [4.2. Scratch](#42-scratch)
 - [5. Private Dependencies](#5-private-dependencies)
+  - [5.1. Registry Authentication](#51-registry-authentication)
+  - [5.2. Repository Authentication](#52-repository-authentication)
 - [6. References](#6-references)
 
-## 1. Identify Runtime Dependencies
+## 1. Runtime Dependencies
 
-Inspect every released artifact and its runtime requirements for each target platform, including scripts, managed code, native binaries, shared libraries, generated assets, and combinations of these. Derive the runtime inventory from dependency manifests, artifact metadata, build outputs, and deployment requirements. Use inspection tools appropriate to each artifact format; for Linux Executable and Linkable Format (ELF) files, `readelf -h -l -d` can check machine type, the program interpreter, and required libraries without running the binary. Follow transitive dependencies. Check separately for dynamically loaded plugins, DNS and account lookups, locale or time zone data, trust stores, native extensions and scripts used by probes or entrypoints. A static binary can still require data files.
+The runtime inventory records what each released component needs on each target platform. Derive the inventory from manifests, artifact metadata, build outputs, and deployment specifications.
 
-The following matrix illustrates several base image options. It is not exhaustive and does not establish a default or ranking.
+- Executables and Libraries
+  > Identify interpreters, managed runtimes, native extensions, loaders, and transitive libraries. For Linux Executable and Linkable Format (ELF) binaries, inspect the architecture, interpreter, and linked libraries with `readelf -h -l -d`. Check dynamically loaded plugins separately.
 
-| Base | Selection Criteria | Verification Criteria |
-| --- | --- | --- |
-| [Alpine](https://alpinelinux.org/) | A musl-compatible workload needs a shell or packaged utilities. | Check native dependencies against musl. Account for BusyBox, `apk` and any extra tools in the runtime inventory. |
-| [Distroless](https://github.com/GoogleContainerTools/distroless) | A static, glibc, C++ or language runtime variant supplies the required dependencies. | Check the exact variant, platform, loader, libraries and certificates. Standard variants lack a shell and package manager. Reserve debug variants for diagnostics. |
-| [`scratch`](https://docs.docker.com/build/building/base-images/) | All required artifacts and data can be supplied explicitly. | Start with an empty filesystem. Supply any required CA bundle, time zone data, writable mount points and account records. A numeric `USER` works without a passwd file. |
+- Runtime Data
+  > Check certificate authority (CA) bundles, time zone and locale data, account lookups, and Domain Name System (DNS) resolution. A statically linked executable can still depend on external data.
 
-Retain or select another supported distribution or image assembly approach that satisfies the workload when these options do not. If the necessary runtime properties are unknown, identify the missing information instead of selecting a base from the matrix by default. Record the dependency that justifies each retained utility. Test the real startup path, including any inherited `CMD`, `ENTRYPOINT` or `HEALTHCHECK` that a base change would replace.
+- Startup Dependencies
+  > Trace required launchers, probes, and scripts. Check whether a base change replaces inherited `CMD`, `ENTRYPOINT`, or `HEALTHCHECK` instructions. Exercise the resulting startup path.
 
-## 2. Restrict the Build Context
+## 2. Base Image Selection
 
-Declare required build inputs using the existing build system's supported context restrictions or input declarations. Include all required components in a mixed-language or multi-package build, including generated inputs and embedded assets, while excluding unrelated files and credentials.
+Compare supported candidates against the runtime inventory. A missing dependency can justify retaining another distribution or assembling a custom filesystem.
 
-Example: The following [`.dockerignore`](https://docs.docker.com/build/concepts/context/#dockerignore-files) applies only to the single-package Go example. Derive the actual allowlist from the workload rather than reusing these filenames. For Dockerfile-compatible builds, check the effective context root, Dockerfile-specific ignore file, and last matching rule. Keep credentials, version control system (VCS) history, environment files, dependency caches, and unrelated local binaries out of the context.
+| Base | Workload Requirement | Compatibility Check |
+| :--- | :--- | :--- |
+| [Alpine Linux](https://alpinelinux.org/) | A musl-compatible application requires packaged utilities or a shell. | Verify native dependencies against musl and account for BusyBox and `apk`. |
+| [Distroless](https://github.com/GoogleContainerTools/distroless) | A shell-free image provides the required static, glibc, C++, or language runtime variant. | Verify the loader, libraries, certificates, and target platform. Reserve debug variants for diagnostics. |
+| [`scratch`](https://docs.docker.com/build/building/base-images/) | The build supplies every required artifact and data file. | Supply trust stores, mount points, and account records as needed. Numeric identities work without `/etc/passwd`. |
+
+For a mixed workload, trace the interface between components. A service that starts a native helper needs the helper and its libraries. A frontend compiler that only generates static assets can remain in the build environment.
+
+## 3. Multi-Stage Build
+
+A [multi-stage build](https://docs.docker.com/build/building/multi-stage/) isolates compilation from runtime assembly. This template assumes a single Go package with `main.go`, committed module files, and no dependency on cgo.
+
+### 3.1. Build Context
+
+The [`.dockerignore`](https://docs.docker.com/build/concepts/context/#dockerignore-files) allowlist below admits only the inputs used by the example. Check the context root, Dockerfile-specific ignore file, and last matching rule.
 
 ```plaintext
 **
@@ -38,13 +57,14 @@ Example: The following [`.dockerignore`](https://docs.docker.com/build/concepts/
 !main.go
 ```
 
-## 3. Build for the Target Platform
+Adapt the allowlist to include required generated inputs, workspace modules, and embedded assets. Exclude credentials, environment files, repository history, dependency caches, and unrelated binaries.
 
-Separate build, test, and runtime assembly according to the existing build system's artifact and dependency model. This may involve stages, isolated build environments, buildpacks, or direct image assembly. Determine the target platforms and select compatible toolchains and native or cross-platform build strategies for all components. Retain the mechanisms that meet the workload and policy rather than migrating to a particular builder.
+### 3.2. Target Platforms
 
-The following Dockerfile fragments are illustrative templates. Replace each digest placeholder with the 64 hexadecimal characters of the corresponding approved SHA-256 digest. Resolve and verify each input before proposing a buildable change. The distribution release illustrates one variant. Confirm upstream support and project policy at the time of use.
+[Cross-compilation](https://docs.docker.com/build/building/multi-platform/) separates the builder platform from the requested runtime platform. For `linux/amd64` and `linux/arm64` targets, select a builder compatible with the build host and a runtime index covering both targets. Independent builds can pin individual platform manifests. For cgo, use compatible native toolchains and libraries or build on each target.
 
-Example: The following [multi-stage build](https://docs.docker.com/build/building/multi-stage/) illustrates the pattern using a pure Go service with a committed `go.sum` and no cgo dependency. Go serves as a representative example rather than a language or toolchain requirement. Adapt the builder, runtime, and dependency handling to the workload. This example uses a builder index covering the build host and a runtime index covering the target platforms. Separate per-platform builds can pin the corresponding manifest digests directly. For [cross-compilation](https://docs.docker.com/build/building/multi-platform/), declare target arguments in the build stage. Keep the final stage on the requested target. For cgo, use a matching toolchain and runtime or build natively.
+> [!IMPORTANT]
+> The Dockerfile examples are templates. Replace each digest placeholder with the 64 hexadecimal characters of the corresponding approved SHA-256 digest. Verify support for each selected release and platform before building.
 
 ```dockerfile
 FROM --platform=$BUILDPLATFORM golang@sha256:<builder-digest> AS builder
@@ -67,17 +87,19 @@ USER 65532:65532
 ENTRYPOINT ["/workspace/app"]
 ```
 
-For this Go example, choose a builder with a compatible [Go toolchain](https://go.dev/doc/toolchain) and `sha256sum`. The checksum comparison detects module file changes during the build. [Go module verification](https://go.dev/ref/mod#go-mod-verify) checks the module cache.
+- Builder
+  > Select a compatible Go toolchain with `sha256sum` available. `GOTOOLCHAIN=local` prevents automatic toolchain downloads. [Module verification](https://go.dev/ref/mod#go-mod-verify) checks the module cache. The final checksum comparison detects edits to `go.mod` and `go.sum` during the build.
 
-For the illustrated Distroless stage, check the selected account and filesystem. A typical `:nonroot` variant provides UID and GID `65532`. Confirm that `/workspace` and its ancestors are searchable and protected from replacement. For group-only access, pair `--chown=0:65532` with `--chmod=0550` and check the effective group. Root-owned `0550` with group `0` would block this user.
+- Distroless Runtime
+  > Confirm the selected variant supports user identifier (UID) and group identifier (GID) `65532:65532`. Verify that `/workspace` and its ancestors permit traversal and prevent replacement. For group-only execution, pair `--chown=0:65532` with `--chmod=0550` and check the effective group.
 
-## 4. Alternative Final Stages
+## 4. Alternative Runtime Stages
 
-The following alternative final stages apply to the preceding Go example only. Replace only its final stage; both variants consume `/out/app` from `builder`. Other workloads may require different artifacts, dependencies, permissions, startup commands, or base images. Where the deployment assigns a dynamic non-root identity, adapt image defaults and access permissions to its permitted identity model rather than copying the example IDs.
+Each example replaces the final stage in [Target Platforms](#32-target-platforms) and consumes `/out/app` from `builder`. Adapt permissions to the permitted identity range when the deployment assigns the runtime user.
 
-### 4.1. Alpine
+### 4.1. Alpine Linux
 
-Use a dedicated ID that is free in the pinned base. Install any essential runtime packages from approved sources with `apk add --no-cache`. The example creates an account without a writable home directory.
+The Alpine stage creates a dedicated account without a writable home directory. Confirm that the numeric identifiers are available in the pinned base. Install any required packages from approved sources with `apk add --no-cache`.
 
 ```dockerfile
 FROM alpine@sha256:<alpine-digest> AS runtime
@@ -92,9 +114,11 @@ USER 10001:10001
 ENTRYPOINT ["/workspace/app"]
 ```
 
+The group can traverse the directory and execute the application. Root ownership prevents the application account from changing either mode.
+
 ### 4.2. Scratch
 
-The example service makes outbound HTTPS requests. Verify the builder's CA bundle path and trust policy or source the bundle from another approved stage. Exercise certificate validation against the intended trust chain.
+The service requires outbound Transport Layer Security (TLS) connections. Verify the CA bundle path and trust policy in the builder or supply the bundle from another approved stage. Test certificate validation against the intended trust chain.
 
 ```dockerfile
 FROM scratch AS runtime
@@ -107,9 +131,11 @@ ENTRYPOINT ["/workspace/app"]
 
 ## 5. Private Dependencies
 
-Select the existing build system's temporary credential injection mechanism. Restrict its availability to the authenticated dependency operation and verify that neither secrets nor derived credentials persist in release artifacts, layers, logs, caches, or metadata.
+Temporary credential mounts restrict access to the build step that resolves private dependencies. Review resulting files, logs, caches, and metadata for credential persistence.
 
-Example: For an npm build with a root builder and lockfile, supply an external credentials file with `docker buildx build --secret id=npmrc,src="$HOME/.npmrc" .`. Mount it only for the trusted dependency step. Disable install scripts here if compatible, then run required vetted build steps without credentials.
+### 5.1. Registry Authentication
+
+For an [npm](https://docs.npmjs.com/cli/commands/npm-ci/) build with a root builder and lockfile, supply an external configuration file with `docker buildx build --secret id=npmrc,src="$HOME/.npmrc" .`. Use an isolated build context that excludes the credential file.
 
 ```dockerfile
 COPY package.json package-lock.json ./
@@ -117,16 +143,22 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc,required=true \
     npm ci --ignore-scripts
 ```
 
-For builders that support them, [SSH mounts](https://docs.docker.com/build/building/secrets/#ssh-mounts) illustrate temporary private Git access with verified host keys. Use an equivalent authenticated, non-persistent mechanism for other tooling. Review logs, caches and copied outputs for accidental persistence. Deliver runtime secrets separately through orchestrator-managed mounts or a secret manager.
+Disable installation scripts where compatible. Run any required vetted scripts after the credential mount is removed.
+
+### 5.2. Repository Authentication
+
+For private Git dependencies, use [Secure Shell (SSH) mounts](https://docs.docker.com/build/building/secrets/#ssh-mounts) with verified host keys or an equivalent temporary authentication mechanism. Deliver runtime credentials separately.
 
 ## 6. References
 
-- Alpine Linux [Project website](https://alpinelinux.org/) page.
+- GNU Binutils [readelf](https://sourceware.org/binutils/docs/binutils/readelf.html) documentation.
+- Alpine Linux [Alpine Linux](https://alpinelinux.org/) project page.
 - GoogleContainerTools [Distroless](https://github.com/GoogleContainerTools/distroless) repository.
-- Docker [Base images](https://docs.docker.com/build/building/base-images/) documentation.
-- Docker [Build context](https://docs.docker.com/build/concepts/context/#dockerignore-files) documentation.
-- Docker [Multi-stage builds](https://docs.docker.com/build/building/multi-stage/) documentation.
-- Docker [Multi-platform builds](https://docs.docker.com/build/building/multi-platform/) documentation.
+- Docker [Base Images](https://docs.docker.com/build/building/base-images/) documentation.
+- Docker [Build Context](https://docs.docker.com/build/concepts/context/#dockerignore-files) documentation.
+- Docker [Multi-Stage Builds](https://docs.docker.com/build/building/multi-stage/) documentation.
+- Docker [Multi-Platform Builds](https://docs.docker.com/build/building/multi-platform/) documentation.
 - Go [Toolchains](https://go.dev/doc/toolchain) documentation.
-- Go [Module verification](https://go.dev/ref/mod#go-mod-verify) documentation.
-- Docker [SSH mounts](https://docs.docker.com/build/building/secrets/#ssh-mounts) documentation.
+- Go [Module Verification](https://go.dev/ref/mod#go-mod-verify) documentation.
+- npm [npm ci](https://docs.npmjs.com/cli/commands/npm-ci/) documentation.
+- Docker [Build Secrets](https://docs.docker.com/build/building/secrets/) documentation.

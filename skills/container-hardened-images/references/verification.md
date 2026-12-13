@@ -1,25 +1,54 @@
 # Image Verification and Release Evidence
 
-Image verification evaluates build inputs, image defaults, filesystem contents, and observed process behavior against the intended deployment requirements. Release evidence establishes the composition, provenance, and authentication of the deployed digest and supports admission and lifecycle decisions. Select inspection, execution, scanning, signing, and policy mechanisms supported by the workload and deployment. Commands and product-specific mechanisms in this reference illustrate verification objectives rather than mandatory tools. Use equivalent mechanisms that preserve evidence quality and policy conformance.
+Image verification evaluates build inputs, image contents, and observed process behavior against deployment requirements. Release evidence links the resulting artifact to its composition, build origin, and authorized signer.
 
-- [1. Check the Build Inputs](#1-check-the-build-inputs)
-- [2. Check Local Image Defaults and Files](#2-check-local-image-defaults-and-files)
-- [3. Exercise the Workload](#3-exercise-the-workload)
-- [4. Verify the Release by Digest](#4-verify-the-release-by-digest)
-- [5. Maintain Approved Images](#5-maintain-approved-images)
+Select checks supported by the workload and applicable policy. The examples use Docker and Bash for local inspection and Sigstore for signature verification. Equivalent mechanisms can establish the same evidence.
+
+- [1. Artifact Identification](#1-artifact-identification)
+  - [1.1. Build Inputs](#11-build-inputs)
+  - [1.2. Platform Manifests](#12-platform-manifests)
+- [2. Image Inspection](#2-image-inspection)
+  - [2.1. Execution Identity](#21-execution-identity)
+  - [2.2. Filesystem and Layers](#22-filesystem-and-layers)
+- [3. Workload Verification](#3-workload-verification)
+  - [3.1. Execution Models](#31-execution-models)
+  - [3.2. Service Shutdown](#32-service-shutdown)
+- [4. Release Verification](#4-release-verification)
+  - [4.1. Composition and Provenance](#41-composition-and-provenance)
+  - [4.2. Signature Verification](#42-signature-verification)
+  - [4.3. Admission Decision](#43-admission-decision)
+- [5. Lifecycle Management](#5-lifecycle-management)
 - [6. References](#6-references)
 
-## 1. Check the Build Inputs
+## 1. Artifact Identification
 
-Trace every released target and artifact through the actual build definitions, dependency resolution, image assembly, and CI overrides. Inspect all resolved external references, including sources introduced by named contexts, stage references, or mount mechanisms where applicable. In Dockerfile-compatible builds, external `COPY --from` and `RUN --mount=from` sources are examples. Check the registry, publisher, approved immutable identifier, and support status. Review the build frontend, toolchain, and external inputs against the same trust policy.
+Verification begins with the identity of the artifact under review. Record local image configuration identifiers separately from registry manifest digests because they identify different objects.
 
-Inspect the [OCI image index](https://github.com/opencontainers/image-spec/blob/main/image-index.md) or single-platform manifest with registry inspection tooling. For example, for a registry reference in `IMAGE_REF`, Docker Buildx provides `docker buildx imagetools inspect "$IMAGE_REF"`. For a shared index, record its digest and map each required OS, architecture and variant to a child manifest digest. Exclude attestation descriptors from the runnable platform count. For separate platform releases, record the manifest digest deployed to each platform and check the image configuration against that target. Validate the released artifacts and workload behavior on every claimed platform.
+### 1.1. Build Inputs
 
-## 2. Check Local Image Defaults and Files
+Trace each target through dependency resolution, image assembly, and continuous integration (CI) overrides. Check the registry, publisher, approved digest, and support status of every resolved external input. Include the build frontend, toolchain, named contexts, and external sources referenced by `COPY --from` or `RUN --mount=from`.
 
-Use an isolated test environment with an approved image. Inspect its configuration, effective runtime identity, filesystem, layers, and metadata using tools suitable for the image format. Record immutable image identifiers and registry digests separately because a local configuration ID and a registry manifest digest identify different objects. Repeat for each platform. Verify the identity model required by policy, including dynamic non-root identities where applicable.
+### 1.2. Platform Manifests
 
-Example: The following Bash checks use Docker and GNU tar without calling a shell inside the image. They assume a policy requiring a fixed, non-zero numeric user and group in the image configuration. Set `IMAGE` to its immutable local image ID. For deployment-assigned identities, replace the fixed-ID assertion with checks for compatible image defaults, permitted identity ranges, effective identity enforcement, and filesystem access; do not treat an alternative identity model as a reason to permit root.
+Inspect the [Open Container Initiative (OCI) image index](https://github.com/opencontainers/image-spec/blob/main/image-index.md) or single-platform manifest. For a registry reference in `IMAGE_REF`, [Docker Buildx](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/) provides the following inspection command.
+
+```bash
+docker buildx imagetools inspect "${IMAGE_REF:?Set the registry reference}"
+```
+
+- Shared Index
+  > Record the index digest and map each required operating system, architecture, and variant to a child manifest digest. Exclude attestation descriptors from the count of runnable platforms.
+
+- Independent Manifests
+  > Record each platform's deployment digest separately. Check its image configuration against the target platform and verify the corresponding workload on that platform.
+
+## 2. Image Inspection
+
+Local inspection establishes the image defaults and filesystem contents before deployment overrides take effect. Repeat the checks for each platform in an isolated environment.
+
+### 2.1. Execution Identity
+
+The following example assumes a policy requiring a fixed, nonzero numeric user identifier (UID) and group identifier (GID). Set `IMAGE` to the immutable local image identifier. The commands inspect an approved image with Docker and GNU tar without invoking a shell inside the container.
 
 ```bash
 set -euo pipefail
@@ -37,15 +66,35 @@ docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.WorkingDir}}'
 )
 ```
 
-The illustrative fixed-ID format check rejects names, missing IDs, zero, and noncanonical numbers. Review the file listing privately for ownership, parent-directory traversal and write access, world-writable paths, setuid/setgid files and unexpected tools. Follow symlinks to their targets. Check file capabilities and ACLs with tooling that preserves these attributes. Validate UID ranges and mappings against the deployment.
+The expression checks the format of the identifiers. Validate numeric ranges and namespace mappings separately. For a platform-assigned identity, replace the fixed identity check with verification of the permitted range, enforced non-root execution, group membership, and file access.
 
-Inspect the merged filesystem and identify mount exclusions. For example, Docker [export](https://docs.docker.com/reference/cli/docker/container/export/) shows the merged filesystem and excludes mounted volume contents. Inspect each layer with a layer-aware tool such as `dive`, including deleted files. Scan for secrets in layers, image configuration, history, build logs, caches and attestations. Redact findings. Avoid printing full environment or history values. Scan OS packages, application dependencies and embedded components with current vulnerability data.
+### 2.2. Filesystem and Layers
 
-## 3. Exercise the Workload
+- Merged Filesystem
+  > Review ownership, parent directory traversal and replacement rights, writable paths, privileged executables, and unexpected tools. Resolve symbolic links within the image root. Inspect file capabilities and access control lists with tooling that preserves those attributes. [Docker export](https://docs.docker.com/reference/cli/docker/container/export/) excludes mounted volume contents.
 
-Choose representative tests for the actual execution model, including services, command-line tools, batch jobs, multi-process applications, or specialized workloads. Inspect the image defaults first. Exercise the intended entrypoint and identity in an isolated environment, and distinguish image-default behavior from deployment-enforced overrides. An unintended identity override, such as Docker's `--user`, can mask a defective image. Do not execute an unsafe or unauthorized default merely to test it.
+- Individual Layers
+  > Inspect each layer, including files deleted in later layers, with a tool such as [dive](https://github.com/wagoodman/dive). Scan layers, configuration, history, build logs, caches, and attestations for secrets. Review results privately and redact sensitive values.
 
-Example: The following Docker and Bash template applies to a trusted long-running service that only writes temporary files and supports the illustrated restrictions. Adapt its security flags, network, probes, mounts, and deadlines to the actual workload and policy. Set `TEST_NETWORK` to an isolated network with the required test dependencies. Set `PROBE` to a trusted host executable that takes a container ID, waits for readiness with a timeout, exercises the service and exits non-zero on failure.
+## 3. Workload Verification
+
+Runtime tests establish whether the application can perform its intended work under the required restrictions. Inspect defaults first. An identity override such as `--user` can conceal a defective image default. Avoid executing unsafe or unauthorized defaults.
+
+### 3.1. Execution Models
+
+| Workload | Representative Test | Expected Evidence |
+| :--- | :--- | :--- |
+| Service | Start, probe readiness, issue a request, and initiate shutdown. | Response, completed work, and graceful termination. |
+| Batch Job or Command-Line Tool | Process representative input with the required mounts. | Expected output, side effects, and exit status. |
+| Multi-Process Application | Exercise launch, child termination, and signal forwarding. | Supervision, child cleanup, and orderly shutdown. |
+| Stateful Service | Write data, restart, and recover from persistent storage. | Correct access, persistence, and recovery. |
+| Hardware-Dependent Job | Exercise the required device under deployment policy. | Compatible driver, permitted access, and correct results. |
+
+Verify effective user and group identifiers through runtime telemetry or a trusted external inspector. Test actual deployment overrides separately. Check resource limits, name resolution, and Transport Layer Security (TLS) connections where applicable.
+
+### 3.2. Service Shutdown
+
+The service example assumes a trusted application that writes only temporary files. Set `TEST_NETWORK` to an isolated network with test dependencies. Set `PROBE` to a trusted host executable that accepts a container identifier, enforces a readiness timeout, exercises the service, and exits nonzero on failure.
 
 ```bash
 set -euo pipefail
@@ -60,56 +109,77 @@ docker stop --signal SIGTERM --timeout 15 "$cid"
 docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "$cid"
 ```
 
-Check startup or initialization, representative work, required connectivity (including DNS and TLS where applicable), and access to required mounts. For hardware-dependent or stateful workloads, exercise required devices, persistent data, resource limits, and recovery behavior under the intended restrictions. Confirm the effective UID, GID and groups using runtime telemetry or a trusted external inspector. Test the deployment's overrides separately. Exercise a CLI or batch job with representative inputs and assert expected outputs, side effects, and exit status instead of using a service probe. For multi-process workloads, verify required process supervision, child processes, and shutdown behavior.
+Check the elapsed time, exit status, and application evidence of completed requests or flushed data. Adapt deadlines and writable mounts to the workload. Prefer a private temporary filesystem with mode `0700` and matching ownership when shared access is unnecessary.
 
-For workloads requiring graceful shutdown, verify the application's drain or flush evidence, elapsed time, and expected exit status. A successful `docker stop` alone can hide a forced kill. Adjust the deadline and writable mounts to the workload. Where supported and appropriate, prefer a private temporary filesystem with mapped identity and restrictive permissions (for example, a `0700` tmpfs when sharing `/tmp` is unnecessary). Record failed, skipped or unavailable checks explicitly.
+> [!WARNING]
+> A successful [`docker stop`](https://docs.docker.com/reference/cli/docker/container/stop/) can follow a forced kill. Confirm that the application handled `SIGTERM` before the deadline.
 
-## 4. Verify the Release by Digest
+## 4. Release Verification
 
-1. Composition
+A release decision depends on the exact artifact selected for deployment. Trace the relationship between each required manifest, its attestations, and the trusted release identity.
 
-    Generate a software bill of materials (SBOM) for each required platform using a policy-supported format, such as [SPDX](https://spdx.dev/) or [CycloneDX](https://cyclonedx.org/). Compare its contents to expected system packages, all relevant language ecosystems, native libraries, embedded dependencies, and generated artifacts. Check coverage of statically linked components where applicable.
-2. Lineage
+### 4.1. Composition and Provenance
 
-    Generate provenance and composition attestations using the actual build or release system and policy-required format and detail. For example, [BuildKit attestations](https://docs.docker.com/build/metadata/attestations/) support `--sbom=true` and provenance modes; review disclosure before `--provenance=mode=max` because it can expose build arguments. Use storage and publication mechanisms that retain the required evidence. Inspect the stored result.
-3. Release Authentication
+- Software Bill of Materials (SBOM)
+  > Generate an inventory for each required platform in a supported format such as [SPDX](https://spdx.dev/) or [CycloneDX](https://cyclonedx.org/). Check coverage of operating system packages, application dependencies, native libraries, statically linked components, and generated artifacts.
 
-    After checks pass, use the authorized signing workflow to sign the immutable release digest and authenticate required attestations. Verify the signer using the trust mechanism required by policy. For keyless signing, constrain the signer identity and identity provider (for example, the OIDC issuer in [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/)); for key-backed signing, verify with the approved key. Obtain trust roots independently of the artifact.
-4. Claim Verification
+- Build Provenance
+  > Compare the source repository, revision, builder identity, build definition, and resolved inputs against policy using the applicable provenance format, such as [Supply-chain Levels for Software Artifacts (SLSA)](https://slsa.dev/spec/v1.2/verifying-artifacts). Review sensitive build arguments before enabling detailed [BuildKit attestations](https://docs.docker.com/build/metadata/attestations/) with `--provenance=mode=max`.
 
-    Match each attestation's subject to its intended digest and check predicate type and signer. Compare provenance with the expected repository, revision, builder identity, build definition, and inputs according to the applicable format and policy (for example, [SLSA provenance](https://slsa.dev/spec/v1.2/verifying-artifacts)). Some systems, including BuildKit, attach attestations to individual child manifests. Verify the signed index includes the relevant children when an index is used, and check every required subject. An image signature alone cannot establish that the SBOM is complete or that the builder is trusted.
-5. Admission Enforcement
+- Subject Binding
+  > Check the predicate type, signer, and subject digest of each required attestation. [BuildKit attestation manifests](https://docs.docker.com/build/metadata/attestations/attestation-storage/) can refer to individual platform manifests. Check the stored evidence against the selected child of the signed index.
 
-    Require the verified digest, signatures and claims again at deployment. Test rejection of a mutable tag, untrusted signer, missing predicate, mismatched subject and disallowed revision. Confirm the configured policy engine and verifier support the registry's evidence format. Preserve evidence through registry copies and recheck the destination digest.
+### 4.2. Signature Verification
 
-Example: For a read-only keyless image signature check using Cosign, set `RELEASE` to `registry/repository@sha256:…` and supply the expected values from policy. Verify attestations separately with the verifier for their format.
+Use the authorized release workflow to sign the immutable digest and authenticate required attestations after the applicable checks pass. Obtain trust roots independently of the artifact. For key-backed signatures, verify with the approved key.
+
+For keyless [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/), supply the expected signer identity and OpenID Connect (OIDC) issuer from policy. Set `RELEASE` to the verified registry reference by digest. Verify each required attestation separately.
 
 ```bash
+[[ "${RELEASE:?Set the immutable registry reference}" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || exit 1
 cosign verify --certificate-identity "${SIGNER:?Set the expected signing identity}" \
     --certificate-oidc-issuer "${ISSUER:?Set the trusted OIDC issuer}" \
-    "${RELEASE:?Set the immutable registry reference}"
+    "$RELEASE"
 ```
 
-## 5. Maintain Approved Images
+### 4.3. Admission Decision
 
-Image maintenance covers vulnerability assessment, exception management, rebuild triggers, and evidence retention throughout the release lifecycle.
+Require the verified digest, signatures, and claims at deployment. Confirm that the admission verifier supports the registry's evidence format. After a registry copy, compare the destination index's platform mapping with the approved child digests. If the index digest changes, require a trusted signature for the new index before deployment. Retain verified child evidence for unchanged subjects when policy permits.
 
-- Vulnerability Scanning
-  > Scan before promotion and rescan stored digests as advisories change using tools that cover the workload's actual dependency ecosystems and artifact types. Record scanner and database versions, affected component, fix availability, exposure and reachability. Apply project severity and exception rules. Treat gaps in scan coverage as unresolved.
+The following example assumes a release policy requiring a trusted index signature and signed provenance and SBOMs for both target platforms.
+
+| Target | Observed Evidence | Decision |
+| :--- | :--- | :--- |
+| Image Index | Signature matches the trusted release identity and issuer. | Accept the signature for this index. |
+| `linux/amd64` | Both attestations identify the selected manifest. | Accept the verified claims for this platform. |
+| `linux/arm64` | The SBOM matches. Provenance identifies a previous manifest. | Withhold promotion of the index. |
+
+Require authenticated provenance for the selected `linux/arm64` digest and verify the claims before reconsidering the release. Test that admission denies a mismatched subject even when the signature is valid. Include separate rejection tests for mutable tags, untrusted signers, missing predicates, and disallowed revisions.
+
+## 5. Lifecycle Management
+
+Approval applies to a particular digest and the evidence available at review time. Changes in vulnerability data or upstream support can invalidate that decision.
+
+- Vulnerability Assessment
+  > Scan before promotion and rescan stored digests as advisories change. Record scanner and database versions, coverage gaps, affected components, fix availability, exposure, and reachability. Apply the project's severity thresholds.
 
 - Vulnerability Disposition
-  > Document justified vulnerability status in a policy-accepted evidence format, for example a [Vulnerability Exploitability eXchange (VEX) statement](https://github.com/openvex/spec), tied to the affected product, version or digest, and vulnerability. Require evidence for `not_affected`. Assign an owner and review date to exceptions.
+  > Bind a [Vulnerability Exploitability eXchange (VEX)](https://github.com/openvex/spec) statement to the affected product, version or digest, and vulnerability. Require supporting evidence for `not_affected`. Assign an owner and review date to policy exceptions.
 
-- Rebuild and Retention
-  > Rebuild and reverify after relevant base updates, fixes or policy triggers. Plan migration before the end of support for any required distribution, runtime, or other relevant component. Block obsolete digests according to policy, enforce immutable production tags and retain rollback images with signatures, SBOMs and audit records through the retention window.
+- Rebuild and Retirement
+  > Rebuild and repeat verification after approved base updates, applicable fixes, or policy triggers. Plan migration before upstream support ends. Enforce immutable production tags and restrict superseded digests. Preserve rollback images, signatures, attestations, and audit records through the retention window.
 
 ## 6. References
 
-- OCI [Image Index](https://github.com/opencontainers/image-spec/blob/main/image-index.md) specification.
-- Docker [Container export](https://docs.docker.com/reference/cli/docker/container/export/) documentation.
-- SPDX [Project website](https://spdx.dev/) page.
-- CycloneDX [Project website](https://cyclonedx.org/) page.
-- Docker [BuildKit attestations](https://docs.docker.com/build/metadata/attestations/) documentation.
-- Sigstore [Cosign verification](https://docs.sigstore.dev/cosign/verifying/verify/) documentation.
-- SLSA [Verifying artifacts](https://slsa.dev/spec/v1.2/verifying-artifacts) specification.
-- OpenVEX [Specification](https://github.com/openvex/spec) specification.
+- Open Container Initiative [Image Index](https://github.com/opencontainers/image-spec/blob/main/image-index.md) specification.
+- Docker [Buildx Imagetools Inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/) documentation.
+- Docker [Container Export](https://docs.docker.com/reference/cli/docker/container/export/) documentation.
+- wagoodman [dive](https://github.com/wagoodman/dive) repository.
+- Docker [Container Stop](https://docs.docker.com/reference/cli/docker/container/stop/) documentation.
+- SPDX [Software Package Data Exchange](https://spdx.dev/) project page.
+- CycloneDX [CycloneDX](https://cyclonedx.org/) project page.
+- Docker [Build Attestations](https://docs.docker.com/build/metadata/attestations/) documentation.
+- Docker [Image Attestation Storage](https://docs.docker.com/build/metadata/attestations/attestation-storage/) documentation.
+- Sigstore [Verifying Signatures](https://docs.sigstore.dev/cosign/verifying/verify/) documentation.
+- SLSA [Verifying Artifacts](https://slsa.dev/spec/v1.2/verifying-artifacts) specification.
+- OpenVEX [OpenVEX](https://github.com/openvex/spec) specification.
