@@ -9,9 +9,10 @@ The examples illustrate one [Go](https://go.dev/doc/toolchain) service and a sep
 - [3. Multi-Stage Build](#3-multi-stage-build)
   - [3.1. Build Context](#31-build-context)
   - [3.2. Target Platforms](#32-target-platforms)
-- [4. Alternative Runtime Stages](#4-alternative-runtime-stages)
+- [4. Runtime Stages Selection](#4-runtime-stages-selection)
   - [4.1. Alpine Linux](#41-alpine-linux)
-  - [4.2. Scratch](#42-scratch)
+  - [4.2. Distroless](#42-distroless)
+  - [4.3. Scratch](#43-scratch)
 - [5. Private Dependencies](#5-private-dependencies)
   - [5.1. Registry Authentication](#51-registry-authentication)
   - [5.2. Repository Authentication](#52-repository-authentication)
@@ -61,7 +62,7 @@ Adapt the allowlist to include required generated inputs, workspace modules, and
 
 ### 3.2. Target Platforms
 
-[Cross-compilation](https://docs.docker.com/build/building/multi-platform/) separates the builder platform from the requested runtime platform. For `linux/amd64` and `linux/arm64` targets, select a builder compatible with the build host and a runtime index covering both targets. Independent builds can pin individual platform manifests. For cgo, use compatible native toolchains and libraries or build on each target.
+[Cross-compilation](https://docs.docker.com/build/building/multi-platform/) separates the builder platform from the requested runtime platform. For `linux/amd64` and `linux/arm64` targets, select a builder compatible with the build host. For Alpine Linux or Distroless, choose a runtime index covering both targets. Independent builds can pin individual platform manifests. For cgo, use compatible native toolchains and libraries or build on each target.
 
 > [!IMPORTANT]
 > The Dockerfile examples are templates. Replace each digest placeholder with the 64 hexadecimal characters of the corresponding approved SHA-256 digest. Verify support for each selected release and platform before building.
@@ -79,27 +80,19 @@ ARG TARGETARCH
 RUN --network=none CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -o /out/app . \
     && sha256sum -c /tmp/modules.sha256
-
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:<runtime-digest> AS runtime
-COPY --from=builder --chown=0:0 --chmod=0555 /out/app /workspace/app
-WORKDIR /workspace
-USER 65532:65532
-ENTRYPOINT ["/workspace/app"]
 ```
 
-- Builder
-  > Select a compatible Go toolchain with `sha256sum` available. `GOTOOLCHAIN=local` prevents automatic toolchain downloads. [Module verification](https://go.dev/ref/mod#go-mod-verify) checks the module cache. The final checksum comparison detects edits to `go.mod` and `go.sum` during the build.
+Select a compatible Go toolchain with `sha256sum` available. `GOTOOLCHAIN=local` prevents automatic toolchain downloads. [Module verification](https://go.dev/ref/mod#go-mod-verify) checks the module cache. The final checksum comparison detects edits to `go.mod` and `go.sum` during the build.
 
-- Distroless Runtime
-  > Confirm the selected variant supports user identifier (UID) and group identifier (GID) `65532:65532`. Verify that `/workspace` and its ancestors permit traversal and prevent replacement. For group-only execution, pair `--chown=0:65532` with `--chmod=0550` and check the effective group.
+Append one of the [runtime stages](#4-runtime-stages-selection) to complete the Dockerfile.
 
-## 4. Alternative Runtime Stages
+## 4. Runtime Stages Selection
 
-Each example replaces the final stage in [Target Platforms](#32-target-platforms) and consumes `/out/app` from `builder`. Adapt permissions to the permitted identity range when the deployment assigns the runtime user.
+Choose the stage that meets the [base image requirements](#2-base-image-selection). Each stage copies `/out/app` from the shared [builder](#32-target-platforms). Adapt permissions to the permitted identity range when the deployment assigns the runtime user.
 
 ### 4.1. Alpine Linux
 
-The Alpine stage creates a dedicated account without a writable home directory. Confirm that the numeric identifiers are available in the pinned base. Install any required packages from approved sources with `apk add --no-cache`.
+Use Alpine Linux when the service needs a shell or packaged utilities. This stage creates a dedicated account without a writable home directory. Confirm that the numeric identifiers are available in the pinned base. Install any required packages from approved sources with `apk add --no-cache`.
 
 ```dockerfile
 FROM alpine@sha256:<alpine-digest> AS runtime
@@ -116,9 +109,23 @@ ENTRYPOINT ["/workspace/app"]
 
 The group can traverse the directory and execute the application. Root ownership prevents the application account from changing either mode.
 
-### 4.2. Scratch
+### 4.2. Distroless
 
-The service requires outbound Transport Layer Security (TLS) connections. Verify the CA bundle path and trust policy in the builder or supply the bundle from another approved stage. Test certificate validation against the intended trust chain.
+Use Distroless when a shell-free base provides the libraries and data the service needs. This example uses the static variant for the Go binary built without cgo.
+
+```dockerfile
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:<runtime-digest> AS runtime
+COPY --from=builder --chown=0:0 --chmod=0555 /out/app /workspace/app
+WORKDIR /workspace
+USER 65532:65532
+ENTRYPOINT ["/workspace/app"]
+```
+
+Confirm the selected variant supports user identifier (UID) and group identifier (GID) `65532:65532`. Verify that `/workspace` and its ancestors permit traversal and prevent replacement. For group-only execution, pair `--chown=0:65532` with `--chmod=0550` and check the effective group.
+
+### 4.3. Scratch
+
+Use `scratch` when the build supplies every runtime dependency. This service requires outbound Transport Layer Security (TLS) connections. Verify the CA bundle path and trust policy in the builder or supply the bundle from another approved stage. Test certificate validation against the intended trust chain.
 
 ```dockerfile
 FROM scratch AS runtime
