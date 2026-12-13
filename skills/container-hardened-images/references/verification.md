@@ -7,6 +7,7 @@ Select checks supported by the workload and applicable policy. The examples use 
 - [1. Artifact Identification](#1-artifact-identification)
   - [1.1. Build Inputs](#11-build-inputs)
   - [1.2. Platform Manifests](#12-platform-manifests)
+  - [1.3. Local Test Artifact](#13-local-test-artifact)
 - [2. Image Inspection](#2-image-inspection)
   - [2.1. Execution Identity](#21-execution-identity)
   - [2.2. Filesystem and Layers](#22-filesystem-and-layers)
@@ -22,7 +23,7 @@ Select checks supported by the workload and applicable policy. The examples use 
 
 ## 1. Artifact Identification
 
-Verification begins with the identity of the artifact under review. Record local image configuration identifiers separately from registry manifest digests because they identify different objects.
+Verification begins with the identity of the artifact under review. Record the registry manifest digest and the local image identifier separately. The meaning of a local identifier depends on the image store.
 
 ### 1.1. Build Inputs
 
@@ -42,17 +43,31 @@ docker buildx imagetools inspect "${IMAGE_REF:?Set the registry reference}"
 - Independent Manifests
   > Record each platform's deployment digest separately. Check its image configuration against the target platform and verify the corresponding workload on that platform.
 
+### 1.3. Local Test Artifact
+
+For each target, set `PLATFORM` to the approved operating system, architecture and optional variant. Set `IMAGE` to the repository and **platform manifest digest** from the approved mapping above. Use the independent manifest digest for a single-platform release. Run the following Docker examples in order in the same Bash session with [jq](https://jqlang.org/) and a Docker Engine supporting [platform-specific inspection](https://docs.docker.com/reference/cli/docker/image/inspect/) (API 1.49 or later).
+
+```bash
+set -euo pipefail
+: "${PLATFORM:?Set the target platform}"
+[[ "${IMAGE:?Set the platform manifest reference}" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || exit 1
+docker pull --platform "$PLATFORM" "$IMAGE"
+image_id=$(docker image inspect --platform "$PLATFORM" "$IMAGE" | jq -er '.[0].Id | select(length > 0)')
+printf 'platform=%s manifest=%s local_id=%s\n' "$PLATFORM" "$IMAGE" "$image_id"
+```
+
+Record this mapping with each test result and the parent index digest where applicable. Use the same digest reference for inspection and execution. If the link to the approved manifest cannot be established, mark release-specific runtime evidence as `Unverified`.
+
 ## 2. Image Inspection
 
 Local inspection establishes the image defaults and filesystem contents before deployment overrides take effect. Repeat the checks for each platform in an isolated environment.
 
 ### 2.1. Execution Identity
 
-The following example assumes a policy requiring a fixed, nonzero numeric user identifier (UID) and group identifier (GID). Set `IMAGE` to the immutable local image identifier. The commands inspect an approved image with Docker and GNU tar without invoking a shell inside the container.
+The following example assumes a policy requiring a fixed, nonzero numeric user identifier (UID) and group identifier (GID). The commands inspect an approved image with Docker and GNU tar without invoking a shell inside the container.
 
 ```bash
 set -euo pipefail
-: "${IMAGE:?Set IMAGE to a local image ID}"
 user=$(docker image inspect --format '{{.Config.User}}' "$IMAGE")
 if ! [[ "$user" =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]; then
     echo 'Expected a canonical non-zero numeric UID:GID' >&2
@@ -60,7 +75,7 @@ if ! [[ "$user" =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]; then
 fi
 docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.WorkingDir}}' "$IMAGE"
 (
-    cid=$(docker create --pull=never "$IMAGE")
+    cid=$(docker create --platform "$PLATFORM" --pull=never "$IMAGE")
     trap 'docker rm -v "$cid" >/dev/null' EXIT
     docker export "$cid" | tar --numeric-owner -tvf -
 )
@@ -94,22 +109,49 @@ Verify effective user and group identifiers through runtime telemetry or a trust
 
 ### 3.2. Service Shutdown
 
-The service example assumes a trusted application that writes only temporary files. Set `TEST_NETWORK` to an isolated network with test dependencies. Set `PROBE` to a trusted host executable that accepts a container identifier, enforces a readiness timeout, exercises the service, and exits nonzero on failure.
+The example assumes a trusted service that uses a read-only root filesystem, writes application data only to `/tmp`, and exits with status zero on graceful shutdown. An inherited [VOLUME](https://docs.docker.com/reference/dockerfile/#volume) can introduce additional writable paths. Check the image declarations and the container's actual mounts against the workload policy.
+
+Set `TEST_NETWORK` to an isolated network with test dependencies. Set `PROBE` to a trusted host executable that accepts the container ID and a phase. In `exercise`, enforce a readiness timeout and issue a representative request. In `shutdown`, verify from host-visible evidence for this run that the service handled the signal and completed pending work within 15 seconds. Return nonzero on failure or missing evidence in either phase.
 
 ```bash
-set -euo pipefail
-: "${IMAGE:?Set IMAGE to a local image ID}" "${TEST_NETWORK:?Set TEST_NETWORK}"
-: "${PROBE:?Set PROBE to a trusted host-side test script}"
-cid=$(docker run --detach --pull=never --network "$TEST_NETWORK" \
-    --read-only --cap-drop=ALL --security-opt=no-new-privileges \
-    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 "$IMAGE")
-trap 'docker rm -fv "$cid" >/dev/null' EXIT
-"$PROBE" "$cid"
-docker stop --signal SIGTERM --timeout 15 "$cid"
-docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}}' "$cid"
+(
+    set -euo pipefail
+    : "${TEST_NETWORK:?Set TEST_NETWORK}" "${PROBE:?Set the host-side probe}"
+    : "${image_id:?Resolve the platform manifest first}"
+    docker image inspect "$IMAGE" | jq -e '
+        ((.[0].Config.Volumes // {} | keys) - ["/tmp"]) == []
+        or error("Unexpected image volume")
+    ' >/dev/null
+
+    cid=$(docker create --platform "$PLATFORM" --pull=never --network "$TEST_NETWORK" \
+        --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+        --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 "$IMAGE")
+    trap 'docker rm -fv "$cid" >/dev/null' EXIT
+
+    check_service_container() {
+        docker container inspect "$cid" | jq -e --arg id "$image_id" '
+            .[0] | select(.Image == $id or error("Unexpected local image ID"))
+            | (.HostConfig.ReadonlyRootfs == true
+               and (.HostConfig.Tmpfs | keys) == ["/tmp"]
+               and all(.Mounts[]?; .RW == false or (.Type == "tmpfs" and .Destination == "/tmp")))
+              or error("Unexpected writable filesystem or mount")
+        ' >/dev/null
+    }
+    check_service_container
+    docker start "$cid"
+    check_service_container
+    "$PROBE" "$cid" exercise
+    docker stop --signal SIGTERM --timeout 15 "$cid"
+    docker container inspect "$cid" | jq -e '
+        .[0].State | {Status, ExitCode, OOMKilled}
+        | if .Status == "exited" and .ExitCode == 0 and .OOMKilled == false
+          then . else error("Unexpected shutdown state: \(.)") end
+    '
+    "$PROBE" "$cid" shutdown
+)
 ```
 
-Check the elapsed time, exit status, and application evidence of completed requests or flushed data. Adapt deadlines and writable mounts to the workload. Prefer a private temporary filesystem with mode `0700` and matching ownership when shared access is unnecessary.
+Adapt the expected exit status, deadline, probe and writable paths together. Inspect both `.HostConfig.Tmpfs` and `.Mounts` because Docker can report temporary filesystems separately. Prefer a private temporary filesystem with mode `0700` and matching ownership when shared access is unnecessary.
 
 > [!WARNING]
 > A successful [`docker stop`](https://docs.docker.com/reference/cli/docker/container/stop/) can follow a forced kill. Confirm that the application handled `SIGTERM` before the deadline.
