@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.23.0](https://github.com/sentenz/skills/compare/v1.22.0...v1.23.0) (2026-12-13)
+
+### Features
+
+* **skills:** add Container Hardened Images (CHI) ([#177](https://github.com/sentenz/skills/issues/177)) ([791aece](https://github.com/sentenz/skills/commit/791aece39cc88a95a81f296199b4ac2e4cdd270d)), closes [#176](https://github.com/sentenz/skills/issues/176)
+
 ## [1.22.0](https://github.com/sentenz/skills/compare/v1.21.3...v1.22.0) (2026-12-03)
 
 ### Features
