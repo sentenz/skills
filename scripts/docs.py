@@ -29,7 +29,7 @@ def write_changed(path: Path, content: bytes) -> None:
         temporary.replace(path)
 
 
-def prepare(config_file: Path) -> Path:
+def prepare(config_file: Path) -> bytes:
     """Generate disposable inputs; never modify canonical skill sources."""
     root = config_file.resolve().parent
     config = tomllib.loads(config_file.read_text(encoding="utf-8"))
@@ -83,9 +83,7 @@ def prepare(config_file: Path) -> Path:
         (scripts / "docs_markdown.py").read_bytes()
         + (scripts / "docs_skills.py").read_bytes()
     ).hexdigest()
-    generated = root / ".zensical.generated.toml"
-    write_changed(generated, tomli_w.dumps(config).encode("utf-8"))
-    return generated
+    return tomli_w.dumps(config).encode("utf-8")
 
 
 def snapshot(root: Path, config_file: Path) -> dict:
@@ -97,6 +95,16 @@ def snapshot(root: Path, config_file: Path) -> dict:
     return {path: (path.stat().st_mtime_ns, path.stat().st_size) for path in paths}
 
 
+def stop_preview(process: subprocess.Popen) -> None:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("build", "serve"))
@@ -106,7 +114,9 @@ def main() -> int:
     config_file = args.config_file.resolve()
     root = config_file.parent
     previous = snapshot(root, config_file)
-    generated = prepare(config_file)
+    generated = root / ".zensical.generated.toml"
+    config = prepare(config_file)
+    write_changed(generated, config)
     env = os.environ.copy()
     code_root = str(Path(__file__).resolve().parents[1])
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (code_root, env.get("PYTHONPATH"))))
@@ -118,31 +128,36 @@ def main() -> int:
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)
-    process = subprocess.Popen(command + ["--dev-addr", args.dev_addr], cwd=root, env=env)
+    command.extend(["--dev-addr", args.dev_addr])
+    process = subprocess.Popen(command, cwd=root, env=env)
     try:
         while process.poll() is None:
             time.sleep(0.5)
             try:
                 current = snapshot(root, config_file)
-                if current != previous:
-                    prepare(config_file)
-                    # Support-file changes may not change staged Markdown, but
-                    # still need to invalidate cached repository-link rendering.
-                    generated.touch()
-                    previous = current
+                if current == previous:
+                    continue
+                updated = prepare(config_file)
             except (OSError, ValueError, yaml.YAMLError) as error:
                 print(f"Documentation preparation failed: {error}", file=sys.stderr)
+                continue
+
+            if updated != config:
+                # Zensical 0.1.6 tries to bind the active port again on
+                # config reload. Release it before publishing new navigation.
+                stop_preview(process)
+                write_changed(generated, updated)
+                process = subprocess.Popen(command, cwd=root, env=env)
+                config = updated
+            else:
+                # Support files can change links without changing Markdown.
+                generated.touch()
+            previous = current
         return process.returncode
     except KeyboardInterrupt:
         return 0
     finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+        stop_preview(process)
 
 
 if __name__ == "__main__":

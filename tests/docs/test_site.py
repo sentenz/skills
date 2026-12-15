@@ -203,7 +203,7 @@ metadata:
                                 html = response.read().decode()
                             if expected in html and (absent is None or absent not in html):
                                 return
-                        except (URLError, TimeoutError):
+                        except (URLError, TimeoutError, ConnectionResetError):
                             pass
                         time.sleep(0.2)
                     log.seek(0)
