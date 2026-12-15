@@ -1,6 +1,6 @@
 # Mapping Rules
 
-Use these rules only after reading the applicable workflow step in `SKILL.md`. Treat `SKILL.md` as authoritative if a workflow instruction conflicts with this reference.
+Use the section linked from the current [review step](../SKILL.md#43-review) to make each analytical decision. Follow the [workflow](../SKILL.md#4-workflow) for execution order, evidence gaps and file handling. Use the [justification templates](justification-template.md) to express the result.
 
 - [1. Data Connection](#1-data-connection)
   - [1.1. Definitions and Interpretation](#11-definitions-and-interpretation)
@@ -33,6 +33,13 @@ Use these rules only after reading the applicable workflow step in `SKILL.md`. T
   - [11.4. Treatment Evidence Requirements](#114-treatment-evidence-requirements)
 - [12. Risk Approval Mapping](#12-risk-approval-mapping)
 - [13. MITRE CWE Mapping Rules](#13-mitre-cwe-mapping-rules)
+- [14. State, Priority and Residual Risk](#14-state-priority-and-residual-risk)
+  - [14.1. State](#141-state)
+  - [14.2. Priority](#142-priority)
+  - [14.3. Residual Risk](#143-residual-risk)
+- [15. Framework Mappings](#15-framework-mappings)
+  - [15.1. ATT&CK for ICS](#151-attck-for-ics)
+  - [15.2. EMB3D Threats](#152-emb3d-threats)
 
 ## 1. Data Connection
 
@@ -117,7 +124,7 @@ Use this table to identify the Purdue zone of each asset from `Interaction` or `
 
 ## 5. STRIDE Classification
 
-STRIDE is the foundational threat classification scheme for understanding each threat statement and for guiding the review process.
+Map the native TMT `Category` to STRIDE. Never infer it from ATT&CK, EMB3D or CWE.
 
 | STRIDE Category        | Operational Meaning                                                                     |
 | ---------------------- | --------------------------------------------------------------------------------------- |
@@ -130,11 +137,11 @@ STRIDE is the foundational threat classification scheme for understanding each t
 
 ## 6. Control Classification and EMB3D Mitigations
 
-Classify confirmed controls by where they are enforced. Record source-backed EMB3D mitigations separately from that enforcement-boundary classification.
+Evaluate the enforcement of confirmed controls separately from the applicability of EMB3D guidance.
 
 ### 6.1. Control Enforcement Boundary
 
-Define the assessed product or device boundary before classifying controls. Classification follows the enforcement point, not the control owner, deployment package, intended outcome, or perceived maturity.
+Use the boundary recorded in [Preparation](../SKILL.md#42-preparation). Classify controls by the enforcement point regardless of ownership, deployment package, intended outcome or perceived maturity.
 
 | Category                | Enforcement Boundary                                      | Evidence and Use                                                                                                                                                                                                                                                                                                                       |
 | ----------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -142,41 +149,26 @@ Define the assessed product or device boundary before classifying controls. Clas
 | `Compensating controls` | Enforced outside the assessed product or device boundary. | Cite external network enforcement, cabinet or facility access restrictions, cable protection, workstation logging, installation configuration, monitoring, or operational procedures. These controls may reduce residual system risk but do not prove that the assessed product or device implements a control or an EMB3D mitigation. |
 
 - Split a control claim when enforcement spans both sides of the boundary. Classify and evidence each part separately.
-- Treat firmware validation, device watchdog behavior, secure boot enforcement, and hardware access control as `Implemented controls` only when product-specific evidence verifies the behavior within the assessed boundary.
-- Treat cabinet access restrictions, cable routing or protection, external gateways and network controls, workstation logging, installation measures, and maintenance or operating procedures as `Compensating controls` when they are outside the assessed boundary.
-- A `Mitigated` narrative may rely only on confirmed `Compensating controls` when those controls reduce residual system risk to the accepted level. Omit `Implemented controls` when no verified within-boundary control applies.
+- A `Mitigated` decision may rely entirely on confirmed compensating controls when they reduce residual system risk to the accepted level.
 
 ### 6.2. EMB3D Mitigations
 
-EMB3D Foundational, Intermediate, and Leading levels are source taxonomy values attached to `MID-*` mitigations.
+Use the mitigation record returned by [query_emb3d.py](../scripts/query_emb3d.py) for the exact name, level and associated threats. Evaluate two claims separately.
 
-| MITRE EMB3D Mitigation Level | Use in `Justification`                                          |
-| ---------------------------- | --------------------------------------------------------------- |
-| Foundational                 | `EMB3D Foundational mitigation: <exact source name> (MID-NNN).` |
-| Intermediate                 | `EMB3D Intermediate mitigation: <exact source name> (MID-NNN).` |
-| Leading                      | `EMB3D Leading mitigation: <exact source name> (MID-NNN).`      |
+1. **Applicability.** Cite an MID only when the scenario supports the recommendation and the record maps it to at least one TID in the row. Omit MIDs when `EMB3D TID` is `N/A` or unresolved. Keep the source level (Foundational, Intermediate or Leading) independent of implementation maturity, adversary capability, control coverage and IEC 62443 Security Level.
+2. **Implementation.** A verified mapping establishes catalog guidance only. Claim implementation only when device-specific design, configuration, tests or verified behavior demonstrate enforcement inside the [assessed boundary](#61-control-enforcement-boundary). External controls may reduce exposure without establishing implementation of the MID by the device.
 
-- Cite an MID only when row evidence makes the mitigation applicable and the bounded EMB3D query maps it to at least one `EMB3D TID` recorded in the row.
-- Copy the mitigation's exact source name and group it under its exact source level with the `EMB3D` prefix in `Justification`.
-- Treat source validation and implementation evidence separately. A valid MID, name, level, and TID association proves only the source-backed mapping.
-- Claim an MID as implemented only when device-specific design, configuration, test, or verified behavior evidence demonstrates the mitigation's enforcement within the assessed product or device boundary. Introduce that evidence with `Device-specific evidence:` and describe the verified behavior under `Implemented controls:`.
-- An external compensating control may reduce residual system risk or operationalize part of an EMB3D recommendation, but it does not prove that the assessed product or device implements the MID.
-- Omit MIDs when `EMB3D TID` is `N/A`. Describe verified controls using the applicable enforcement-boundary category without adding an EMB3D label.
-- Do not derive, raise, or lower an EMB3D level from implementation maturity, adversary capability, control coverage, or an IEC 62443 Security Level.
-
-> [!NOTE]
-> Use the bundled mitigation snapshot as the offline source of record through [`query_emb3d.py`](../scripts/query_emb3d.py) and [`validate_csv.py`](../scripts/validate_csv.py). Do not read or print the raw JSON.
+Use the [control and mitigation clauses](justification-template.md#1-control-and-mitigation-clauses) to record these findings separately.
 
 ## 7. Impact Mapping
 
-Categorize impact using CVSS v4.0 Base Metrics. Keep CVSS Base scoring intrinsic. Document compensating controls, residual exposure, treatment, and approval outside the Base vector.
+Derive CVSS v4.0 Base metrics from the TMT row, architecture, applicable ATT&CK behavior, EMB3D exposure and OT/ICS consequences. Select `AV` and the remaining exploitability metrics, then assess vulnerable and subsequent system impacts using the [CIA impact reference](#2-cia-impact-reference). Keep CVSS Base scoring intrinsic. Document compensating controls, residual exposure, treatment, and approval outside the Base vector.
 
 - Zero-Impact
   > Use a zero-impact CVSS outcome only when the finalized reviewed scenario leaves no modeled impact because the attack path or weakness is not real in the assessed design.
 
-  - `State = Not Applicable`: the attack path is impossible or structurally eliminated. Pair with `Risk Treatment = Avoidance`.
   - `State = Mitigated`: do not reduce the CVSS Base score to zero solely because controls reduce residual exposure.
-  - Zero-impact does not make `Likelihood of Exploit` or `Risk Prioritization` inapplicable. For finalized reviewed rows, populate these columns from the mapping tables.
+  - Every finalized row requires both `Likelihood of Exploit` and `Risk Prioritization`, including zero-impact outcomes. Never enter `N/A` for either field.
   - When `State = Not Applicable`, treat vulnerability state as `Theoretical` unless stronger exploit-maturity evidence exists, then derive likelihood from CVSS exploitability metrics and inherent prioritization from the `None` severity row in the risk matrix.
 
 ### 7.1. Exploitability Metrics
@@ -294,7 +286,7 @@ Combine `Likelihood of Exploit` and `CVSS v4.0 Severity` to determine `Risk Prio
 
 ### 10.2. Scenario Mapping
 
-Normalize `Threat Actor` from common OT/ICS threat-path characteristics. Always select the minimum actor that satisfies required access, capability, and process knowledge. Reassess upward only when the modeled path requires capabilities beyond the selected label.
+Select exactly one `Threat Actor` label from the modeled path. Severity and notoriety do not establish capability. Always select the minimum actor that satisfies required access, capability, and process knowledge. Reassess upward only when the modeled path requires capabilities beyond the selected label.
 
 > [!NOTE]
 > Actor capability order from lowest to highest: `Thrill Seeker` → `Hacktivist` → `Cybercriminal` → `Insider Threat` → `Nation-State Actor`.
@@ -319,25 +311,7 @@ Normalize `Threat Actor` from common OT/ICS threat-path characteristics. Always 
 
 Risk treatment records the governance disposition for the inherent risk and the resulting residual risk after controls, transfer mechanisms, avoidance decisions, or acceptance decisions are applied.
 
-| Treatment    | Purpose                                                         | Required Evidence or Condition                                                                                                         |
-| ------------ | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `Avoidance`  | Eliminate the risk source or make the threat inapplicable.      | Document the removed or restructured system element, function, interface, data flow, or attack path.                                   |
-| `Mitigation` | Reduce likelihood or impact through controls or design changes. | Document each control's enforcement-boundary category, remaining exposure, residual risk, residual-risk owner, and approval mechanism. |
-| `Acceptance` | Intentionally retain the risk without further treatment.        | Document the business rationale, acceptance threshold, responsible stakeholder, and explicit approval.                                 |
-| `Transfer`   | Shift part of the financial, operational, or legal consequence. | Identify the third party and the applicable contract, SLA, warranty, insurance policy, or managed service.                             |
-
-> [!NOTE]
-> `State` records the technical review result. `Risk Prioritization` records the pre-treatment technical prioritization. `Risk Treatment` records the governance disposition. `Mitigated` may pair with `Acceptance` only when controls are in place and inherent residual risk is intentionally retained with documented approval.
-
-- Defensibility Checks
-
-  | Concern            | Check                                                                                                                                                                           |
-  | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | Consistency        | `State`, CVSS severity, likelihood, inherent prioritization, residual risk, treatment, and approval describe a coherent risk posture.                                           |
-  | Overprescription   | Example rows are generalized patterns. Replace actor, score, treatment, and approval when product evidence differs.                                                             |
-  | Defense Risk       | Do not cite regulation, deployment restrictions, or trusted-environment assumptions as standalone mitigations. Tie each claim to controls, architecture, and approval evidence. |
-  | Identifier Hygiene | Do not populate ATT&CK, EMB3D, or CWE identifiers for `Not Applicable` rows unless the row explicitly documents a retained discrepancy.                                         |
-  | CVSS Defensibility | Keep CVSS Base scoring intrinsic. Document compensating controls and acceptance decisions outside the Base vector.                                                              |
+Check the [technical state](#14-state-priority-and-residual-risk), intrinsic severity, likelihood, inherent prioritization, residual risk, treatment and approval for consistency. Tie each claim to the architecture, controls and approval evidence. A regulation, deployment restriction or trusted environment alone cannot establish mitigation. Never use acceptance or transfer to bypass missing technical evidence.
 
 ### 11.2. Treatment Decision Guidance
 
@@ -353,27 +327,27 @@ Select the default treatment for the row's `Risk Prioritization`. Deviate to an 
 
 ### 11.3. State and Treatment Compatibility
 
-| TMT State             | Compatible Risk Treatment | Consistency Requirements                                                                                                                                                                                                                                                         |
-| --------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Not Started`         | Blank                     | Row has not yet been reviewed. Leave enrichment and governance fields blank except preserved source values.                                                                                                                                                                      |
-| `Needs Investigation` | Blank                     | Evidence gap remains. Do not assign treatment or approval until resolved.                                                                                                                                                                                                        |
-| `Not Applicable`      | Avoidance                 | Attack path or risk source is impossible, structurally eliminated, or outside scope. Identifier columns should normally be `N/A`.                                                                                                                                                |
-| `Mitigated`           | Mitigation                | Implemented controls, compensating controls, or both reduce risk to an accepted residual level. Classify each control by enforcement boundary and identify remaining exposure, owner, and approval mechanism. A compensating-only narrative is valid when supported by evidence. |
-| `Mitigated`           | Acceptance                | Use only when implemented controls, compensating controls, or both reduce exposure but residual risk is intentionally retained with documented approval.                                                                                                                         |
-| `Mitigated`           | Transfer                  | Use only when implemented controls, compensating controls, or both and a named third-party mechanism share or delegate residual consequence.                                                                                                                                     |
+| TMT State | Compatible Risk Treatment | Consistency Requirements |
+| --- | --- | --- |
+| `Not Started` | Blank | Preserve source values. |
+| `Needs Investigation` | Blank | Withhold treatment and approval until the evidence gap is resolved. |
+| `Not Applicable` | Avoidance | Document the eliminated or out-of-scope path. |
+| `Mitigated` | Mitigation | Verified controls reduce exposure to an accepted residual level. |
+| `Mitigated` | Acceptance | Controls reduce exposure and the stakeholder explicitly approves retaining the residual risk. |
+| `Mitigated` | Transfer | Controls and a named third-party mechanism share or delegate the residual consequence. |
 
 ### 11.4. Treatment Evidence Requirements
 
-| Risk Treatment | Minimum Evidence in `Justification`                                                                                                 |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Avoidance      | Architectural record or design decision confirming the risk source has been eliminated.                                             |
-| Mitigation     | Implemented and/or compensating control(s), enforcement boundary, residual risk level, residual-risk owner, and approval mechanism. |
-| Acceptance     | Business rationale for retention, approving stakeholder, and acceptance mechanism.                                                  |
-| Transfer       | Named third party, specific contract/SLA/warranty/insurance reference, and explicit risk scope.                                     |
+| Risk Treatment | Purpose | Minimum evidence in `Justification` |
+| --- | --- | --- |
+| Avoidance | Eliminate the risk source or make the threat inapplicable. | Architectural record or design decision identifying the removed or restructured element, interface, data flow or excluded path. |
+| Mitigation | Reduce likelihood or impact. | Verified controls or design changes, [enforcement boundary](#61-control-enforcement-boundary), remaining exposure, residual risk level, owner and approval mechanism. |
+| Acceptance | Intentionally retain the risk. | Business rationale, acceptance threshold, responsible stakeholder, explicit approval and its mechanism. |
+| Transfer | Shift specified consequences to a third party. | Named party, contract, SLA, warranty, insurance policy or managed service, scope of transfer and consequences retained by the product owner. |
 
 ## 12. Risk Approval Mapping
 
-`Risk Approval` records the minimum required approver role label from the intersection of `Risk Prioritization` and `Risk Treatment`.
+Record exactly one `Risk Approval` label when resolved. Determine the minimum required role from the intersection of `Risk Prioritization` and `Risk Treatment`.
 
 > [!NOTE]
 > Escalate the approver when residual-risk evidence, product safety impact, or stakeholder policy requires stronger governance.
@@ -396,7 +370,9 @@ Select the default treatment for the row's `Risk Prioritization`. Deviate to an 
 
 ## 13. MITRE CWE Mapping Rules
 
-Use the bundled CWE 4.20 projection as the offline source of record through `scripts/query_cwe.py` and `scripts/validate_csv.py`. Do not read or print the raw JSON. The projection contains all weakness entries from the upstream snapshot, including status, abstraction, mapping notes, relationships, candidate mitigations, and the Software Development, Research Concepts, and Hardware Design discovery views.
+Require affirmative product, architecture, design, implementation, configuration, test or verified behavioral evidence of the root weakness. STRIDE, ATT&CK and EMB3D can suggest candidates but cannot establish a CWE mapping on their own. Choose the most specific supported weakness. Separate multiple required weaknesses with commas.
+
+Use the bundled CWE projection through [query_cwe.py](../scripts/query_cwe.py) and [validate_csv.py](../scripts/validate_csv.py). The projection contains all weakness entries from the upstream snapshot, including status, abstraction, mapping notes, relationships, candidate mitigations, and the Software Development, Research Concepts, and Hardware Design discovery views.
 
 - **Active set:** weakness entries whose `status` is not `Deprecated`.
 - **Mappable set:** active weakness entries whose `mapping_notes.usage` is not `Prohibited`.
@@ -404,5 +380,48 @@ Use the bundled CWE 4.20 projection as the offline source of record through `scr
 - Reject deprecated and `Prohibited` entries. Accept `Allowed` entries when architecture evidence supports the root cause.
 - Prefer `Base` or `Variant` entries when supported, but do not force a narrower mapping beyond the available evidence.
 - Retain an `Allowed-with-Review` or `Discouraged` entry only when no better-supported `Allowed` entry exists.
-- Use `N/A` when the row describes adversary behavior, a physical threat path, or an impact without evidence of an underlying product weakness.
+- Use `N/A` when a finalized row describes adversary behavior, a physical threat path, or an impact without evidence of an underlying product weakness.
 - Treat `potential_mitigations` as candidate guidance. A source-listed mitigation does not prove implementation, control effectiveness, or residual-risk reduction.
+
+## 14. State, Priority and Residual Risk
+
+### 14.1. State
+
+Decide `State` using the TMT scenario, framework findings, severity, inherent prioritization and minimum capable actor.
+
+| State                 | Use When                                                                                                   | Justification Requirement                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `Not Started`         | Row has not yet been reviewed.                                                                             | Leave enrichment and governance fields blank except preserved source values.                                             |
+| `Not Applicable`      | Attack path is architecturally impossible, outside scope, or structurally eliminated.                      | Name the contradiction or eliminated element and explain why the minimum actor was considered before rejecting the path. |
+| `Mitigated`           | Confirmed implemented controls, compensating controls, or design changes reduce risk to an accepted level. | Classify controls by enforcement boundary and identify residual risk, remaining exposure, owner, and approval mechanism. |
+| `Needs Investigation` | Critical evidence is missing or a key assumption cannot be validated.                                      | Name the evidence gap and whether it affects actor assignment, scoring, treatment, or approval.                          |
+
+Do not use `Not Applicable` to downgrade a real weakness that merely has compensating controls, environmental restrictions, or an accepted residual risk.
+
+### 14.2. Priority
+
+Revise `Priority` using `Risk Prioritization` as the primary signal and adjust only when modeled context provides a specific reason to deviate.
+
+| Priority | Meaning                                                                      |
+| -------- | ---------------------------------------------------------------------------- |
+| `Low`    | Minimal concern. No immediate action required, monitor for changes.          |
+| `Medium` | Mitigation planning should be initiated and tracked in the security backlog. |
+| `High`   | Significant threat requiring prompt mitigation and possible escalation.      |
+
+### 14.3. Residual Risk
+
+Record residual risk in `Justification` before selecting treatment. Use `None`, `Info`, `Low`, `Medium`, `High` or `Critical`. For `Not Applicable`, use `None` when the path is eliminated or outside scope. For `Mitigated`, assess remaining exposure after verified controls, environmental constraints and design changes. For `Needs Investigation` or other unresolved rows, leave residual risk blank and explain the gap.
+
+## 15. Framework Mappings
+
+Evaluate each framework independently against the scenario and architecture. For `Not Applicable` rows, use `N/A` in the identifier columns unless the row explicitly documents a retained discrepancy. Apply [field resolution](../SKILL.md#41-foundation) to unresolved mappings.
+
+### 15.1. ATT&CK for ICS
+
+Select the most relevant technique IDs whose adversary behavior matches both the TMT row and the architecture. Only active ICS techniques in the bundled snapshot qualify. Exclude revoked and deprecated techniques.
+
+### 15.2. EMB3D Threats
+
+Evaluate EMB3D alongside ATT&CK when the modeled asset is, contains or depends on an embedded device. Consider controllers, gateways, sensors, actuators, device identity, firmware and maintenance or removable-media paths. Match device properties to supported threats and record their TIDs in `EMB3D TID`, separated by commas.
+
+When `Interaction` names JTAG, UART, RS-232, RS-485, SPI, I²C, GPIO, USB, Modbus RTU, proprietary serial or a firmware update path, check the EMB3D Properties Mapper before finalizing `EMB3D TID` and `CWE ID`. Treat `resolved: false` properties as evidence gaps.
