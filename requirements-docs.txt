@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Shared dependency pins for local builds and CI.
 zensical==0.1.6
-pymdown-extensions==13.1.2
+pymdown-extensions==14.0
 pygments==2.21.0
 PyYAML==6.0.4
 tomli-w==1.2.0
