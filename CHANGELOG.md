@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.24.0](https://github.com/sentenz/skills/compare/v1.23.0...v1.24.0) (2026-12-22)
+
+### Features
+
+* add SKILL.md for GitLab CI/CD components ([f280c60](https://github.com/sentenz/skills/commit/f280c6036c3dd40eff041270f852bd8f59d117c9))
+
 ## [1.23.0](https://github.com/sentenz/skills/compare/v1.22.0...v1.23.0) (2026-12-13)
 
 ### Features
