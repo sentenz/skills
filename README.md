@@ -65,7 +65,7 @@ Available skills can be activated by agents based on defined triggers and contex
 - [Go Skills](skills/README.md#12-go-skills)
   > Go unit testing, fuzz testing, benchmark testing, API documentation, and style guidance.
 
-- [Python Skills](skills/README.md#110-python-skills)
+- [Python Skills](skills/README.md#111-python-skills)
   > Python unit testing, mock testing, property-based and fuzz testing, benchmark testing, and style guidance.
 
 - [Terraform Skills](skills/README.md#13-terraform-skills)
@@ -74,25 +74,25 @@ Available skills can be activated by agents based on defined triggers and contex
 - [Dependency Management Skills](skills/README.md#14-dependency-management-skills)
   > GitHub Dependabot configuration and management for version updates, security updates, grouping, and monorepos.
 
-- [GitHub Actions Skills](skills/README.md#15-github-actions-skills)
-  > GitHub Actions workflow efficiency auditing and security hardening guidance.
+- [CI/CD Skills](skills/README.md#15-ci-cd-skills)
+  > GitHub Actions workflow efficiency auditing and security hardening guidance.Reusable GitLab CI/CD component design, testing, documentation, and CI/CD Catalog guidance.
 
-- [Container Skills](skills/README.md#16-container-skills)
+- [Container Skills](skills/README.md#17-container-skills)
   > Guidance on multi-stage Dockerfile optimization and Container Hardened Images (CHI), including non-root execution, build isolation, and supply-chain verification.
 
-- [Threat Modeling Skills](skills/README.md#17-threat-modeling-skills)
+- [Threat Modeling Skills](skills/README.md#18-threat-modeling-skills)
   > Threat modeling for OT/ICS systems and Microsoft Threat Modeling Tool (`.tm7`) file generation.
 
-- [Documentation Skills](skills/README.md#18-documentation-skills)
+- [Documentation Skills](skills/README.md#19-documentation-skills)
   > Architecture Decision Records (ADR) creation and maintenance, technical articles, and draw.io diagram generation and editing skills.
 
-- [Design Skills](skills/README.md#19-design-skills)
+- [Design Skills](skills/README.md#110-design-skills)
   > Material Design 3 implementation guidance for components, design tokens, theming, adaptive layouts, accessibility, and compliance auditing.
 
-- [Security Skills](skills/README.md#111-security-skills)
+- [Security Skills](skills/README.md#112-security-skills)
   > Security audit workflows with coverage planning, independent verification, structured findings, and report validators.
 
-- [Git Skills](skills/README.md#112-git-skills)
+- [Git Skills](skills/README.md#113-git-skills)
   > Create and validate Git branch names using the Conventional Branch specification.
 
 ## 2. Contribution

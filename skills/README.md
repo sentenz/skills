@@ -20,9 +20,10 @@ Modular Agent Skills capabilities for AI agents to perform specific tasks within
     - [1.3.1. Terraform](#131-terraform)
   - [1.4. Dependency Management Skills](#14-dependency-management-skills)
     - [1.4.1. Dependabot](#141-dependabot)
-  - [1.5. GitHub Actions Skills](#15-github-actions-skills)
+  - [1.5. CI/CD Skills](#15-cicd-skills)
     - [1.5.1. GitHub Actions Efficiency](#151-github-actions-efficiency)
     - [1.5.2. GitHub Actions Hardening](#152-github-actions-hardening)
+    - [1.5.3. GitLab CI/CD Components](#153-gitlab-cicd-components)
   - [1.6. Container Skills](#16-container-skills)
     - [1.6.1. Multi-Stage Dockerfile](#161-multi-stage-dockerfile)
     - [1.6.2. Container Hardened Images (CHI)](#162-container-hardened-images-chi)
@@ -293,7 +294,7 @@ External Agent Skill from [GitHub Awesome-Copilot](https://github.com/github/awe
     Use the dependabot skill to configure dependency updates for this repository.
     ```
 
-### 1.5. GitHub Actions Skills
+### 1.5. CI/CD Skills
 
 #### 1.5.1. GitHub Actions Efficiency
 
@@ -329,6 +330,28 @@ External MIT-licensed Agent Skill from [GitHub Awesome-Copilot](https://github.c
 
     ```plaintext
     Use the github-actions-hardening skill to review .github/workflows for security risks and recommend fixes.
+    ```
+
+#### 1.5.3. GitLab CI/CD Components
+
+[GitLab CI/CD Components](gitlab-ci-cd-components/SKILL.md)
+
+Agent Skill for creating, revising, reviewing, testing, and documenting reusable [GitLab CI/CD components](https://docs.gitlab.com/ci/components/) and CI/CD Catalog projects. It covers component contracts and inputs, isolated job design, `include:component` usage, Code Quality reports, and synchronized consumer documentation.
+
+1. Installation
+
+    ```bash
+    npx skills add sentenz/skills --skill gitlab-ci-cd-components
+    ```
+
+2. Invocation
+
+    ```plaintext
+    Create a reusable GitLab CI/CD component with typed inputs and tests using the gitlab-ci-cd-components skill.
+    ```
+
+    ```plaintext
+    Review an existing GitLab CI/CD component for compliance with best practices using the gitlab-ci-cd-components skill.
     ```
 
 ### 1.6. Container Skills
