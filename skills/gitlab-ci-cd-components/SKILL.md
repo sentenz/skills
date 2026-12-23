@@ -1,8 +1,8 @@
 ---
 name: gitlab-ci-cd-components
-description: Creates, revises, reviews, tests, and documents reusable GitLab CI/CD components. Use when working with templates/*.yml, templates/*/template.yml, component specifications and inputs, include:component usage, CI/CD Catalog projects, GitLab Code Quality reports, or component README documentation.
+description: Creates, revises, reviews, tests, and documents reusable GitLab CI/CD components. Use when working with templates/*.yml, templates/*/template.yml, component specifications and inputs, include:component usage, CI/CD Catalog projects, GitLab testing and quality reports, or component README documentation.
 metadata:
-  version: "1.0.2"
+  version: "1.0.4"
   category: "ci-cd"
   domain: "gitlab"
 ---
@@ -23,7 +23,9 @@ Instructions for AI coding agents that create, modify, review, test, and documen
   - [4.2. Handle Commands and Data Safely](#42-handle-commands-and-data-safely)
   - [4.3. Define Rules](#43-define-rules)
   - [4.4. Publish Artifacts](#44-publish-artifacts)
-- [5. Code Quality Reports](#5-code-quality-reports)
+- [5. GitLab Reports](#5-gitlab-reports)
+  - [5.1. Unit Test Reports](#51-unit-test-reports)
+  - [5.2. Code Quality Reports](#52-code-quality-reports)
 - [6. Documentation](#6-documentation)
 - [7. Workflow](#7-workflow)
 - [8. Commands](#8-commands)
@@ -282,11 +284,80 @@ paths, expiry, and ordinary `when` behavior from documented inputs.
   > Files declared under `artifacts:reports` are uploaded regardless of `artifacts:when`.
 
 - Empty Results
-  > Emit `[]` after a successful scan with no findings. Never emit `[]` for a parser, tool, or conversion failure.
+  > Emit a valid, format-specific empty report after a successful operation with no results. For Code Quality, that value is `[]`. Never fabricate an empty report for a parser, tool, or conversion failure.
 
-## 5. Code Quality Reports
+## 5. GitLab Reports
 
-Use Code Quality output when a tool's findings should appear in GitLab as maintainability or code quality results. A report is one JSON array.
+Use [GitLab testing and quality reports](https://docs.gitlab.com/ci/testing/) when a tool's structured output should appear in merge request or pipeline report views. Publish only reports the component generates, and document each output's format, path, tier, and ingestion behavior.
+
+- Report Selection
+  > Select the report key that matches the tool's actual output.
+
+  > [!NOTE]
+  > GitLab does not convert arbitrary formats into report artifacts.
+
+  | Report              | `artifacts:reports` Key | Format                   | Conventional File          | Tier              | Description                                                                                                       |
+  | ------------------- | ----------------------- | ------------------------ | -------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- |
+  | Accessibility       | `accessibility`         | Pa11y JSON               | `gl-accessibility.json`    | All               | Detect accessibility violations for changed pages.                                                                |
+  | Browser Performance | `browser_performance`   | sitespeed.io JSON        | `browser-performance.json` | Premium, Ultimate | Measure browser performance impact of code changes.                                                               |
+  | Code Coverage       | `coverage_report`       | Cobertura or JaCoCo XML  | `coverage.xml`             | All               | View test coverage results, line-by-line coverage in diffs, and overall metrics.                                  |
+  | Code Quality        | `codequality`           | GitLab Code Quality JSON | `gl-code-quality.json`     | All               | Analyze source code quality with GitLab Code Quality JSON reports.                                                |
+  | License Scanning    | `cyclonedx`             | CycloneDX JSON SBOM      | `gl-cyclonedx.json`        | Ultimate          | Scan and manage dependency licenses.                                                                              |
+  | Load Performance    | `load_performance`      | k6 JSON                  | `load-performance.json`    | Premium, Ultimate | Measure load performance impact of code changes using k6 JSON reports.                                            |
+  | Metrics             | `metrics`               | `<name> <value>`         | `metrics.txt`              | Premium, Ultimate | Collect and display custom metrics of Prometheus or OpenMetrics text format in merge requests and pipeline views. |
+  | Unit Testing        | `junit`                 | JUnit XML                | `junit.xml`                | All               | Report unit test results using JUnit XML format.                                                                  |
+
+- Related Features
+  > `artifacts:expose_as` is only a merge request link to an ordinary artifact; it does not ingest a report. Fail-fast testing is a pipeline execution strategy, not an `artifacts:reports` format. Configure those features separately instead of claiming they produce typed reports.
+
+- Publication
+  > Declare generated reports under `artifacts:reports`; do not publish a report only as an ordinary `artifacts:paths` entry. Report artifacts are uploaded regardless of the ordinary `artifacts:when` value. Related and `when: always`.
+
+- Failure Semantics
+  > GitLab report ingestion does not replace the producer's exit status. Preserve test or analyzer failures, and fail visibly when a required report is missing, malformed, or cannot be converted. A successful, no-result test or scan must still produce a report valid for its format.
+
+- Merge Request Baseline
+  > GitLab compares source-branch reports with a baseline pipeline from the target branch. Produce the same report on supported branch and merge request paths when baseline comparison is required.
+
+- Multiple Reports
+  > Respect each report type's aggregation rules. A job or pipeline may accept multiple accessibility, coverage, Code Quality, CycloneDX, metrics, or JUnit reports, but browser and load performance reports are not combined.
+
+### 5.1. Unit Test Reports
+
+Use `artifacts:reports:junit` for JUnit-compatible XML produced by a test
+runner. The path value may be a single file, a glob, or an array of files and
+patterns; it must resolve to XML files rather than a directory.
+
+```yaml
+artifacts:
+  when: always
+  paths:
+    - screenshots/
+  reports:
+    junit: logs/test/unit/**/junit.xml
+    coverage_report:
+      path: logs/test/coverage/**/coverage.xml
+      coverage_format: cobertura
+```
+
+- Required Output
+  > Generate fresh JUnit XML before the test command exits. The report records failures for GitLab, but the test command's non-zero exit status is still what fails the CI/CD job.
+
+- Structure and Size
+  > Keep each JUnit file below 30 MB and the total report set below 100 MB per job. Prefer unique testcase class and name combinations because GitLab ignores duplicate test names after the first.
+
+- Failure Details
+  > Include `testcase` attributes such as `classname`, `name`, `file`, and `time`, plus `failure`, `error`, or `skipped` content when applicable. These values determine what GitLab can display and link.
+
+- Attachments
+  > Reference screenshots or other attachments from testcase `system-out` using paths relative to `$CI_PROJECT_DIR`, and upload those files through `artifacts:paths`.
+
+> [!NOTE]
+> Expose report generation paths and formats as separate inputs when the underlying task distinguishes those choices. For example, a task component can use `coverage_report_path` with `coverage_report_format`, and a separate `junit_report_path`.
+
+### 5.2. Code Quality Reports
+
+Use [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) output when a tool's findings should appear in GitLab as maintainability results. Prefer integrating a tool's existing output into its current job over adding a separate scan job. A report is one JSON array.
 
 | Field                  | Requirement                                                              | Description                                                 |
 | ---------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------- |
@@ -298,10 +369,10 @@ Use Code Quality output when a tool's findings should appear in GitLab as mainta
 | `location.lines.begin` | Positive integer source line; the accepted positions form is also valid. | The starting line number of the finding in the source file. |
 
 - Fingerprints
-  > Generate fingerprints from normalized semantic data, such as rule, relative path, message, and stable source identity. Exclude timestamps, pipeline identifiers, absolute workspace paths, and random ordering.
+  > Generate fingerprints from normalized semantic data, such as rule, relative path, message, and stable source identity. Exclude timestamps, pipeline identifiers, absolute workspace paths, and random ordering. GitLab combines reports and displays identical fingerprints as one entry.
 
 - Best Practices
-  > Map source severities explicitly. Normalize paths before serialization. Write UTF-8 JSON without a byte order mark. Validate the complete report instead of checking only that the file exists.
+  > Map source severities explicitly. Normalize paths before serialization. Write UTF-8 JSON without a byte order mark. Validate the complete report instead of checking only that the file exists. Prefer a tool-native GitLab formatter or a validated converter.
 
 - Schema Example
   > Use [`assets/code-quality-report.json`](assets/code-quality-report.json) as the schema example, and declare that output through `artifacts:reports:codequality`.
@@ -500,6 +571,6 @@ A component change is complete only when every applicable gate passes.
 
 - GitLab [CI/CD Components](https://docs.gitlab.com/ci/components/) documentation.
 - GitLab [CI/CD Inputs](https://docs.gitlab.com/ci/inputs/) documentation.
-- GitLab [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) documentation.
+- GitLab [Reports](https://docs.gitlab.com/ci/testing/#testing-and-quality-reports) documentation.
 - GitLab [CI/CD YAML Syntax](https://docs.gitlab.com/ci/yaml/) reference.
 - Agent Skills [Specification](https://agentskills.io/specification) specification.
