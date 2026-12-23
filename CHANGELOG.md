@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.24.1](https://github.com/sentenz/skills/compare/v1.24.0...v1.24.1) (2026-12-23)
+
+### Bug Fixes
+
+* **skill:** revise SKILL.md for GitLab CI/CD components ([5d6f04a](https://github.com/sentenz/skills/commit/5d6f04aa8da63248686793fd41b6bd615346567b))
+
 ## [1.24.0](https://github.com/sentenz/skills/compare/v1.23.0...v1.24.0) (2026-12-22)
 
 ### Features
