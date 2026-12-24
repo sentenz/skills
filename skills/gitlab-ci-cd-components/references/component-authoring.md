@@ -416,7 +416,7 @@ Prefer a native tool option when available. For more complex validation, use a P
   > Expect `after_script` on normal completion and `script_failure`. Other failures can bypass it. Cancellation during setup or execution can trigger it on supported versions. Check `CI_JOB_STATUS` for cancellation and require a completed handoff before processing. A job timeout normally skips this phase. Budget `RUNNER_SCRIPT_TIMEOUT` and `RUNNER_AFTER_SCRIPT_TIMEOUT` within the job timeout, leaving time for uploads.
 
 - Cleanup
-  > Diagnose cleanup failures separately. Remove only owned scratch files and retain validated outputs until collection. If cleanup must affect success, check it in the main execution path or a dedicated job. Provide independent recovery for resources that can outlive an interrupted job.
+  > Diagnose cleanup failures separately. Remove only owned scratch files and retain validated outputs until collection. If cleanup must affect success, check it in the main execution path. Provide independent recovery for resources that can outlive an interrupted job.
 
 ## 6. Report Integration
 
@@ -535,7 +535,9 @@ Require each entry to be an object with string values for the description, rule 
 
 ### 6.8. Execution Patterns
 
-Prefer native output. These alternative job examples assume a POSIX shell and a scanner that writes complete JSON on success (0) or findings (1). Other codes indicate execution errors. The scanner writes diagnostics to standard error. Adapt the codes and paths to the actual tool. Reserve the `quality-*` files below for one instance in a clean checkout. Exclude them from caches, unrelated downloads, and broad artifact globs.
+Keep scanning and reporting in one job by default. Prefer native output. When conversion is necessary, use `after_script` for supplementary reports or `script` for required reports. Extract complex logic into a tested script before considering another job.
+
+The examples assume a POSIX shell and a scanner that writes complete JSON on success (0) or findings (1). Other codes indicate execution errors. The scanner writes diagnostics to standard error. Adapt the codes and paths to the actual tool. Reserve the `quality-*` files below for one instance in a clean checkout. Exclude them from caches, unrelated downloads, and broad artifact globs.
 
 The examples share one illustrative `publish-quality` executable to show the publication boundary. Use existing tools where available and [package extracted logic](#45-script-distribution) with the processing runtime. Use a converter that rejects malformed or incomplete input. The validator checks the [Code Quality contract](#67-code-quality-reports).
 
@@ -586,7 +588,7 @@ quality-scan:
       codequality: quality-final.json
 ```
 
-`CI_JOB_STATUS` alone cannot distinguish findings from a tool error. The job ID rejects a stale handoff. Do not rely on a job token remaining valid after cancellation. Under the [default runner policy](#54-failure-propagation), a failed converter or validator leaves the scanner result intact. If the runner makes such failures blocking, verify the policy or isolate processing in another job.
+`CI_JOB_STATUS` alone cannot distinguish findings from a tool error. The job ID rejects a stale handoff. Do not rely on a job token remaining valid after cancellation. Under the [default runner policy](#54-failure-propagation), a failed converter or validator leaves the scanner result intact. If the runner makes such failures blocking, verify that the effective policy meets the component contract.
 
 #### 6.8.2. Mandatory Processing
 
@@ -617,7 +619,9 @@ quality-check:
 
 #### 6.8.3. Independent Jobs
 
-Split the work for separate statuses, retries, environments, or resource limits. This example processes successful scans only. The producer transfers raw output as a short-lived ordinary artifact. The consumer owns the typed report and can be retried while the input remains available.
+Use a second job only when one job cannot satisfy a documented requirement, such as retrying conversion without repeating an expensive scan or using an incompatible runtime. Account for the extra scheduling, artifact transfer, permissions, and failure handling.
+
+In this example, independent retries are required. Only successful scans supply raw output. The processing job can retry while the artifact remains available.
 
 ```yaml
 quality-produce:

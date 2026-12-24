@@ -227,7 +227,7 @@ Treat inputs as a public application programming interface. Expose observable be
 
 #### 4.2.1. Execution Phases
 
-Separate responsibilities by purpose. Choose execution boundaries by the effect each failure must have on the job and pipeline.
+Prefer a single job per component. Separate responsibilities through execution phases and testable scripts. Choose each phase by how its failure should affect the job and pipeline.
 
 - `before_script`
   > Prepare the environment, resolve dependencies, initialize resources, and validate prerequisites. Stop on setup failures that prevent safe execution.
@@ -238,7 +238,7 @@ Separate responsibilities by purpose. Choose execution boundaries by the effect 
 - `after_script`
   > Prefer this phase for independent diagnostics, normalization, supplementary report conversion or validation, and cleanup when the primary result is authoritative. It runs in a fresh shell before artifact upload. By default, its failure leaves a successful job successful. Persist state in job-owned files and verify runner error settings.
 
-Use a separate job when processing needs an independent status, retry policy, runtime, or resource allocation. See [Execution Patterns](references/component-authoring.md#68-execution-patterns) for the trade-offs.
+Add a job only when a documented requirement cannot be met within one job. See [Execution Patterns](references/component-authoring.md#68-execution-patterns).
 
 ### 4.3. Handle Commands and Data Safely
 
