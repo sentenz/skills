@@ -535,28 +535,9 @@ Require each entry to be an object with string values for the description, rule 
 
 ### 6.8. Execution Patterns
 
-Keep scanning and reporting in one job by default. Prefer native output. When conversion is necessary, use `after_script` for supplementary reports or `script` for required reports. Extract complex logic into a tested script before considering another job.
-
-The examples assume a POSIX shell and a scanner that writes complete JSON on success (0) or findings (1). Other codes indicate execution errors. The scanner writes diagnostics to standard error. Adapt the codes and paths to the actual tool. Reserve the `quality-*` files below for one instance in a clean checkout. Exclude them from caches, unrelated downloads, and broad artifact globs.
-
-The examples share one illustrative `publish-quality` executable to show the publication boundary. Use existing tools where available and [package extracted logic](#45-script-distribution) with the processing runtime. Use a converter that rejects malformed or incomplete input. The validator checks the [Code Quality contract](#67-code-quality-reports).
-
-```sh
-#!/bin/sh
-[ -s quality-raw.json ] || { echo "Missing or empty scanner output" >&2; exit 2; }
-convert-report quality-raw.json > quality-pending.json ||
-  { echo "Scanner report conversion failed" >&2; exit 2; }
-validate-codequality quality-pending.json ||
-  { echo "Code Quality validation failed" >&2; exit 3; }
-mv quality-pending.json quality-final.json ||
-  { echo "Cannot publish validated report" >&2; exit 4; }
-```
-
-Keep the staging file on the same filesystem as the final path. Only the final name is collected as a typed report. GitLab can collect it even when the primary command fails. Verify ingestion separately.
-
 #### 6.8.1. Supplementary Processing
 
-Use this pattern when the scanner determines success and the report adds context. The scanner records its exact result only after returning. A failed handoff is diagnosed without replacing the scanner status.
+Use this pattern when the scanner determines job status. On success (0) or findings (1), the example `publish-quality` command converts the raw output and publishes the final file only after validation.
 
 ```yaml
 quality-scan:
