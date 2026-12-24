@@ -1,8 +1,8 @@
 ---
 name: gitlab-ci-cd-components
-description: Creates, revises, reviews, tests, and documents reusable GitLab CI/CD components. Use when working with templates/*.yml, templates/*/template.yml, component specifications and inputs, include:component usage, CI/CD Catalog projects, GitLab testing and quality reports, or component README documentation.
+description: Creates, revises, reviews, tests, and documents reusable GitLab CI/CD components. Use when working with templates/*.yml, templates/*/template.yml, component specifications and inputs, include:component usage, CI/CD Catalog projects, component scripts in Shell or Python, GitLab testing and quality reports, or component README documentation.
 metadata:
-  version: "1.0.4"
+  version: "1.1.0"
   category: "ci-cd"
   domain: "gitlab"
 ---
@@ -20,9 +20,10 @@ Instructions for AI coding agents that create, modify, review, test, and documen
   - [3.3. Design Inputs](#33-design-inputs)
 - [4. Job Design](#4-job-design)
   - [4.1. Isolate Configuration](#41-isolate-configuration)
-  - [4.2. Handle Commands and Data Safely](#42-handle-commands-and-data-safely)
-  - [4.3. Define Rules](#43-define-rules)
-  - [4.4. Publish Artifacts](#44-publish-artifacts)
+  - [4.2. Scripts](#42-scripts)
+  - [4.3. Handle Commands and Data Safely](#43-handle-commands-and-data-safely)
+  - [4.4. Define Rules](#44-define-rules)
+  - [4.5. Publish Artifacts](#45-publish-artifacts)
 - [5. GitLab Reports](#5-gitlab-reports)
   - [5.1. Unit Test Reports](#51-unit-test-reports)
   - [5.2. Code Quality Reports](#52-code-quality-reports)
@@ -71,6 +72,9 @@ Instructions for AI coding agents that create, modify, review, test, and documen
 - Use Secure Defaults
   > Pin external images and dependencies where practical. Use least-privilege identities, keep credentials in protected and masked CI/CD variables, and never log secrets.
 
+- Separate Responsibilities
+  > Keep pipeline configuration declarative. Prefer native tool capabilities, isolate orchestration from program logic, and supply execution-specific settings at the job boundary.
+
 - Preserve Failures
   > A tool, parser, converter, or missing required resource must fail visibly. Do not use broad `|| true`, empty exception handlers, or success-shaped empty reports to hide failures.
 
@@ -112,8 +116,11 @@ A component is a self-contained pipeline configuration unit located under `templ
           ├── template.yml
           ├── Dockerfile
           ├── README.md
-          └── test.sh
+          ├── scripts/
+          └── tests/
       ```
+
+      Adapt the [source layout](references/component-authoring.md#12-directory-based-component) to repository conventions. Plan [script distribution](references/component-authoring.md#45-script-distribution) separately.
 
 2. Repository-Level Files
 
@@ -168,7 +175,7 @@ spec:
 
 ### 3.3. Design Inputs
 
-Treat inputs as a public application programming interface.
+Treat inputs as a public application programming interface. Expose observable behavior. Keep the implementation language and internal script paths private.
 
 > [!WARNING]
 > Renaming an input, changing its type, removing an option, or changing a default can break consumers.
@@ -206,9 +213,6 @@ Apply configuration to component-owned jobs:
   script:
     - | # Run Analysis
       analysis-tool scan "$CONTEXT_PATH" --report "$RAW_REPORT"
-  after_script:
-    - | # Cleanup or Finalize
-      rm -rf "$REPORT_DIR"
 ```
 
 - Job Identity
@@ -220,16 +224,21 @@ Apply configuration to component-owned jobs:
 - Images
   > Use immutable image references when the registry and tool release model support them. Document a verified exception for a mutable analyzer image.
 
-- Dependencies
-  > Install only required runtime dependencies. Pin package versions when installation occurs at job runtime.
+### 4.2. Scripts
 
-- Scripts
-  > Use `script` for the primary command and any necessary conversions or validations. Reserve `after_script` for cleanup or conversion tasks that must run regardless of the main command's success.
+- Language Selection
+  > Prefer Shell for environment setup, filesystem operations, and CLI orchestration. Prefer Python for structured data, report conversion, validation, complex control flow, and reusable logic. Weigh semantic complexity, portability, runtime availability, maintainability, and testability. Avoid line-count thresholds and require an operational benefit for another interpreter.
 
-### 4.2. Handle Commands and Data Safely
+- Implementation
+  > Keep simple sequential commands inline when easy to verify. Extract substantial or reusable logic, or logic that benefits from isolated tests, into independently executable scripts. Define inputs, outputs, dependencies, and exit statuses. Keep required conversion and validation in `script`. Reserve `after_script` for optional cleanup.
+
+- Runtime
+  > Declare interpreter versions, Shell dialects, and runtime dependencies. Prefer preinstalled, pinned tools and the Python standard library. Pin any packages installed at job runtime. Deliver the tested implementation in a versioned image or by immutable reference. Keep test and development tools outside the runtime unless required for the job.
+
+### 4.3. Handle Commands and Data Safely
 
 - Environment Variables
-  > Prefer environment variables over direct command construction. This improves readability, maintainability, and security by avoiding shell injection risks.
+  > Map dynamic inputs to job variables. Validate external values and required resources before invoking tools. Never log credentials.
 
   ```yaml
   variables:
@@ -242,13 +251,17 @@ Apply configuration to component-owned jobs:
   > Quote dynamic paths and values at the command boundary. Parse arrays as structured data and pass each resulting value as a distinct argument. Do not expand arbitrary inputs with `eval`, unquoted command substitution, or whitespace splitting.
 
 - Command Separation
-  > Separate setup, the primary command, report conversion, and validation. Preserve the primary command's status while still converting and validating the report when the tool supports report output.
+  > Separate setup, the primary command, report conversion, and validation. Convert only after a status that promises fresh output. This example assumes exit code 1 indicates findings. Adapt the accepted codes to the tool contract.
 
   ```yaml
   script:
     - |
       tool_status=0
       analysis-tool scan "$CONTEXT_PATH" --report "$RAW_REPORT" || tool_status=$?
+      case "$tool_status" in
+        0|1) ;;
+        *) exit "$tool_status" ;;
+      esac
       convert-report "$RAW_REPORT" > "$CODEQUALITY_REPORT" || exit $?
       validate-codequality "$CODEQUALITY_REPORT" || exit $?
       exit "$tool_status"
@@ -257,7 +270,7 @@ Apply configuration to component-owned jobs:
 > [!NOTE]
 > The converter or validator failure must remain visible. Do not rely on `after_script` state to preserve `script` variables or status. GitLab starts `after_script` in a separate shell.
 
-### 4.3. Define Rules
+### 4.4. Define Rules
 
 Place consumer-provided rules first, then define the component's documented fallback matrix. The existing analysis components use this order:
 
@@ -269,7 +282,7 @@ Place consumer-provided rules first, then define the component's documented fall
 
 Store the schedule input in a job-local variable, insert consumer rules first, and preserve the repository's supported fallbacks. Adapt the matrix when the component contract differs. The [Component Authoring](references/component-authoring.md) reference contains the complete pattern. Test every supported mode.
 
-### 4.4. Publish Artifacts
+### 4.5. Publish Artifacts
 
 Declare ordinary artifacts and typed GitLab reports in the same job. Configure their name, access,
 paths, expiry, and ordinary `when` behavior from documented inputs.
@@ -300,7 +313,7 @@ Use [GitLab testing and quality reports](https://docs.gitlab.com/ci/testing/) wh
   | ------------------- | ----------------------- | ------------------------ | -------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- |
   | Accessibility       | `accessibility`         | Pa11y JSON               | `gl-accessibility.json`    | All               | Detect accessibility violations for changed pages.                                                                |
   | Browser Performance | `browser_performance`   | sitespeed.io JSON        | `browser-performance.json` | Premium, Ultimate | Measure browser performance impact of code changes.                                                               |
-  | Code Coverage       | `coverage_report`       | Cobertura or JaCoCo XML  | `coverage.xml`             | All               | View test coverage results, line-by-line coverage in diffs, and overall metrics.                                  |
+  | Code Coverage       | `coverage_report`       | Cobertura or JaCoCo XML  | `coverage.xml`             | All               | Annotate changed lines in merge request diffs with test coverage.                                                |
   | Code Quality        | `codequality`           | GitLab Code Quality JSON | `gl-code-quality.json`     | All               | Analyze source code quality with GitLab Code Quality JSON reports.                                                |
   | License Scanning    | `cyclonedx`             | CycloneDX JSON SBOM      | `gl-cyclonedx.json`        | Ultimate          | Scan and manage dependency licenses.                                                                              |
   | Load Performance    | `load_performance`      | k6 JSON                  | `load-performance.json`    | Premium, Ultimate | Measure load performance impact of code changes using k6 JSON reports.                                            |
@@ -311,7 +324,7 @@ Use [GitLab testing and quality reports](https://docs.gitlab.com/ci/testing/) wh
   > `artifacts:expose_as` is only a merge request link to an ordinary artifact; it does not ingest a report. Fail-fast testing is a pipeline execution strategy, not an `artifacts:reports` format. Configure those features separately instead of claiming they produce typed reports.
 
 - Publication
-  > Declare generated reports under `artifacts:reports`; do not publish a report only as an ordinary `artifacts:paths` entry. Report artifacts are uploaded regardless of the ordinary `artifacts:when` value. Related and `when: always`.
+  > Declare generated reports under `artifacts:reports`; do not publish a report only as an ordinary `artifacts:paths` entry. Report artifacts are uploaded regardless of the ordinary `artifacts:when` value. Use `when: always` for ordinary attachments needed on failure.
 
 - Failure Semantics
   > GitLab report ingestion does not replace the producer's exit status. Preserve test or analyzer failures, and fail visibly when a required report is missing, malformed, or cannot be converted. A successful, no-result test or scan must still produce a report valid for its format.
@@ -343,6 +356,9 @@ artifacts:
 - Required Output
   > Generate fresh JUnit XML before the test command exits. The report records failures for GitLab, but the test command's non-zero exit status is still what fails the CI/CD job.
 
+- Coverage
+  > Publish meaningful Cobertura XML through `artifacts:reports:coverage_report`. Configure `coverage` separately for a percentage in GitLab. Use coverage to identify untested behavior and apply thresholds only under repository policy.
+
 - Structure and Size
   > Keep each JUnit file below 30 MB and the total report set below 100 MB per job. Prefer unique testcase class and name combinations because GitLab ignores duplicate test names after the first.
 
@@ -353,7 +369,7 @@ artifacts:
   > Reference screenshots or other attachments from testcase `system-out` using paths relative to `$CI_PROJECT_DIR`, and upload those files through `artifacts:paths`.
 
 > [!NOTE]
-> Expose report generation paths and formats as separate inputs when the underlying task distinguishes those choices. For example, a task component can use `coverage_report_path` with `coverage_report_format`, and a separate `junit_report_path`.
+> Expose separate report paths and formats only when consumers need those choices. For example, a task component can use `coverage_report_path` with `coverage_report_format`, and a separate `junit_report_path`.
 
 ### 5.2. Code Quality Reports
 
@@ -465,12 +481,16 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
 
 5. Implement the Job
 
-    Configure image, job name, stage, runner tags, commands, rules, and artifacts. Keep the configuration self-contained and job-local.
+    Configure image, job name, stage, runner tags, commands, rules, and artifacts. Apply the [script criteria](#42-scripts) and package extracted code from the revision under test.
 
 6. Integrate Reports
-    Produce native tool output only when needed, convert to the declared GitLab report format, and validate required fields and values.
+
+    Prefer native reports. Convert only incompatible output and validate the declared format.
 
 7. Validate
+
+    - Test Scripts
+      > Follow the [testing strategy](references/component-authoring.md#8-testing-strategy). Run language checks and independent unit tests, add regression cases for fixes, then exercise the packaged implementation in the production runtime.
 
     - Validate Locally
       > Use the repository's **Make Tasks** to list, validate, and preview the expanded configuration.
@@ -487,7 +507,7 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
       include:
       - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/component@$CI_COMMIT_SHA
         inputs:
-          allow_failure: true
+          allow_failure: false
       ```
 
 9. Update Documentation
@@ -496,7 +516,7 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
 
 10. Verify
 
-    Run the smallest available validation commands that cover the change. Confirm an actual GitLab pipeline for behavior that a local runner cannot reproduce.
+    Run the smallest available validation commands that cover the change. Verify runner compatibility, failure propagation, artifact publication, and report ingestion in an actual GitLab consumer pipeline.
 
 ## 8. Commands
 
@@ -530,11 +550,14 @@ Run CI/CD commands from the repository root. Verify that each Make Task exists b
 - Shell
   > Use lowercase local variable names, quote dynamic file paths, check required commands and files, preserve the primary command's exit status, and emit actionable errors.
 
+- Python
+  > Keep argument parsing and file access at the entry point. Use importable functions with explicit parameters and return values. Follow repository formatting and typing conventions.
+
 - Naming
   > Use lowercase kebab-case component names and stable, descriptive input names. Preserve public names after release unless a major-version migration is intended.
 
 - Examples
-  > Keep examples minimal, complete, valid, and synchronized with real input names and defaults. Use `yaml`, `json`, `bash`, and `plaintext` fences accurately.
+  > Keep examples minimal, complete, valid, and synchronized with real input names and defaults. Use `yaml`, `json`, `bash`, `python`, and `plaintext` fences accurately.
 
 - References
   > Prefer official GitLab, tool, and specification documentation. Use repository-relative links for files in the skill.
@@ -552,14 +575,17 @@ A component change is complete only when every applicable gate passes.
 | Isolation     | No global keyword or collision-prone hidden name leaks into the consumer pipeline. |
 | Security      | Images, arguments, credentials, permissions, and artifacts follow least privilege. |
 | Behavior      | Success, findings, command failure, schedules, rules, and repeated includes match. |
-| Reports       | Declared JSON reports are valid and conform to the required GitLab schema.         |
+| Scripts       | Static checks, unit tests, and regression cases pass for the affected logic.       |
+| Distribution  | A clean consumer runs the tested package without a component checkout.             |
+| Failures      | Script errors reach the job and pipeline under the documented failure policy.      |
+| Reports       | GitLab ingests the declared reports and test failures remain visible.              |
 | Documentation | README examples, inputs, outputs, prerequisites, and links match the template.     |
 | Validation    | Available parser, linter, local pipeline, and real GitLab checks pass.             |
 
 ## 11. Resources
 
 - [Component Authoring](references/component-authoring.md)
-  > Contains detailed templates, shell patterns, README structure, testing scenarios, and release checks.
+  > Contains detailed templates, script distribution, README structure, layered tests, and release checks.
 
 - [Component README Template](assets/component-readme-template.md)
   > Provides a generic, copy-ready README structure for a directory-based component.
@@ -571,6 +597,8 @@ A component change is complete only when every applicable gate passes.
 
 - GitLab [CI/CD Components](https://docs.gitlab.com/ci/components/) documentation.
 - GitLab [CI/CD Inputs](https://docs.gitlab.com/ci/inputs/) documentation.
-- GitLab [Reports](https://docs.gitlab.com/ci/testing/#testing-and-quality-reports) documentation.
+- GitLab [Reports](https://docs.gitlab.com/ci/testing/) documentation.
+- GitLab [Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/) documentation.
+- GitLab [Coverage Visualization](https://docs.gitlab.com/ci/testing/code_coverage/coverage_visualization/) documentation.
 - GitLab [CI/CD YAML Syntax](https://docs.gitlab.com/ci/yaml/) reference.
 - Agent Skills [Specification](https://agentskills.io/specification) specification.

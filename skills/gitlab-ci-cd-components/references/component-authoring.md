@@ -3,7 +3,7 @@
 Detailed implementation guidance for reusable GitLab CI/CD components.
 
 > [!NOTE]
-> Load this reference when creating a component, changing its public input contract, converting tool output into a GitLab report, or checking catalog publication readiness.
+> Load this reference when creating a component, designing or testing scripts, changing its public input contract, converting tool output into a GitLab report, or checking catalog publication readiness.
 
 - [1. Project Layout](#1-project-layout)
   - [1.1. Single-File Component](#11-single-file-component)
@@ -21,6 +21,7 @@ Detailed implementation guidance for reusable GitLab CI/CD components.
   - [4.2. Dependencies](#42-dependencies)
   - [4.3. Scripts](#43-scripts)
   - [4.4. Rules](#44-rules)
+  - [4.5. Script Distribution](#45-script-distribution)
 - [5. Shell and Data Safety](#5-shell-and-data-safety)
   - [5.1. Scalar Values](#51-scalar-values)
   - [5.2. Array Values](#52-array-values)
@@ -43,8 +44,15 @@ Detailed implementation guidance for reusable GitLab CI/CD components.
     - [7.4.1. Resources](#741-resources)
     - [7.4.2. Authentication](#742-authentication)
     - [7.4.3. Permissions](#743-permissions)
-- [8. Testing Matrix](#8-testing-matrix)
-- [9. Release Readiness](#9-release-readiness)
+- [8. Testing Strategy](#8-testing-strategy)
+  - [8.1. Static Analysis](#81-static-analysis)
+  - [8.2. Unit Testing](#82-unit-testing)
+  - [8.3. Integration Testing](#83-integration-testing)
+  - [8.4. Component Testing](#84-component-testing)
+  - [8.5. Regression Testing](#85-regression-testing)
+  - [8.6. Test Reports and Coverage](#86-test-reports-and-coverage)
+- [9. Testing Matrix](#9-testing-matrix)
+- [10. Release Readiness](#10-release-readiness)
 
 ## 1. Project Layout
 
@@ -72,11 +80,19 @@ templates/
     ├── template.yml
     ├── Dockerfile
     ├── README.md
-    └── test.sh
+    ├── scripts/
+    │   ├── run.sh
+    │   └── convert_report.py
+    └── tests/
+        ├── test_run.bats
+        ├── test_convert_report.py
+        └── fixtures/
 ```
 
+This example shows development sources. Follow repository conventions for shared modules, tests, fixtures, and image build contexts. Omit unused directories and languages.
+
 > [!NOTE]
-> GitLab publishes only `template.yml` from this directory as the consumer-facing configuration. Neighboring files remain available to the component project's own pipeline but are not bundled for consumer pipelines.
+> GitLab publishes only `template.yml` from this directory as the consumer-facing configuration. Neighboring files remain available to the component project's own pipeline but are not bundled for consumer pipelines. See [Script Distribution](#45-script-distribution).
 
 ### 1.3. Repository Structure
 
@@ -148,22 +164,26 @@ spec:
 ### 2.2. Component Context
 
 - Component Context
-  > Declare component context only when a generated job needs immutable metadata.
+  > Declare only the component metadata used by the job. A reference can be mutable. Use the component SHA for revision identity.
 
   ```yaml
   spec:
-    component: [name, sha, version, reference]
+    component: [name, version, reference]
   ---
   "$[[ inputs.job ]]":
+    variables:
+      COMPONENT_NAME: $[[ component.name ]]
+      COMPONENT_REF: $[[ component.reference ]]
     script:
-      - echo "component=$[[ component.name ]] reference=$[[ component.reference ]]"
+      - printf '%s %s\n' "$COMPONENT_NAME" "$COMPONENT_REF"
   ```
 
 - Version Fallback
-  > `component.version` has a value for a published catalog version. Branch and commit references leave it empty. Use the following fallback when an identifier is required in all contexts.
+  > `component.version` has a value for a published catalog version. Branch and commit references leave it empty. Use the following fallback for a display label when both fields are declared.
 
   ```yaml
-      - echo "$[[ component.version | default(component.reference) ]]"
+    variables:
+      COMPONENT_ID: $[[ component.version | default(component.reference) ]]
   ```
 
 ## 3. Input Contract
@@ -256,17 +276,16 @@ classification.
 
   > [!TIP]
   > Use an image digest when the registry and release process support stable manifests. Record an authoritative reason when a tool uses mutable analyzer tags that cannot be digest-pinned reliably.
-  
+
 - Runner
   > Configure runner tags to select the appropriate execution environment.
 
 ### 4.2. Dependencies
 
-Declare job dependencies explicitly to ensure correct execution order and data flow.
+Declare job dependencies explicitly. Use `needs` for job ordering and artifact selection. Avoid combining `needs` and `dependencies` in the same job.
 
 ```yaml
   needs: $[[ inputs.needs ]]
-  dependencies: $[[ inputs.dependencies ]]
 ```
 
 - Dependency Management
@@ -280,64 +299,22 @@ Declare job dependencies explicitly to ensure correct execution order and data f
 
 ### 4.3. Scripts
 
-Separate environment setup, the primary tool command, conversion, and validation into distinct stages within the script.
+Start with the tool's native flags, output formats, and exit codes. A scanner that already emits valid GitLab JSON needs no converter.
 
-- `before_script`
-  > Use `before_script` for deterministic environment setup before the main `script` execution, such as installing runtime packages or preparing the environment.
+- Inline Commands
+  > Keep straightforward setup and sequential CLI calls in the template when job tests cover the behavior. Use `before_script` for deterministic setup and `script` for all operations that determine success.
 
-  ```yaml
-    before_script:
-      - | # Setup Environment
-        mkdir -p "$(dirname "$REPORT_PATH")"
-      - | # Runtime Packages
-        if ! command -v tool &> /dev/null; then
-          apt-get update && apt-get install -y tool
-        fi
-      - | # Arguments Validation
-        if [ -z "$CONTEXT_PATH" ]; then
-          echo "CONTEXT_PATH is required"
-          exit 1
-        fi
-  ```
+- Shell
+  > Use Shell to initialize the environment, prepare directories, invoke tools, and coordinate their statuses. For a reusable sequence, let `run.sh` validate arguments and call functions. Keep reusable functions in a sourceable file when sourcing the entry point would execute the job.
 
-  - Runtime Packages
-    > Install runtime packages only when they are absent from the pinned image, pin their versions where the package manager supports it, and avoid mutating repository files merely to execute the component.
+- Python
+  > Prefer Python when correctness depends on parsing records, normalizing paths, computing fingerprints, validating schemas, or handling complex branches. In `convert_report.py`, separate a function such as `convert(records)` from `main(argv)`. Guard execution with `if __name__ == "__main__":` so tests can import the module without running the CLI.
 
-  - Arguments Validation
-    > Validate and sanitize input arguments before using them in the script.
+- Extraction
+  > Extract substantial, repeated, or independently testable behavior when a standalone interface simplifies verification. A small parser may warrant extraction even when a longer list of independent commands stays inline. Call a single executable directly when a wrapper adds no orchestration.
 
-  - Environment Variables
-    > Pass configuration through environment variables rather than embedding them in the script.
-
-- `script`
-  > Use `script` for the main execution logic, including running the primary tool, converting reports, and validating results.
-
-  ```yaml
-    script:
-      - | # Run Primary Tool
-        tool_status=0
-        tool scan "$CONTEXT_PATH" --report "$RAW_REPORT" || tool_status=$?
-        
-        exit "$tool_status"
-  ```
-
-  > [!NOTE]
-  > The primary command determines the job result. A conversion or validation error must fail even when the primary command succeeded or produced findings. Do not use `after_script` when the operation depends on variables or exit state from `script`. GitLab starts it in another shell.
-
-- `after_script`
-  > Use `after_script` for conversion and cleanup tasks that should run regardless of the job result.
-
-  ```yaml
-    after_script:
-      - | # Convert Report
-        convert-report "$RAW_REPORT" > "$CODEQUALITY_REPORT" || exit $?
-  ```
-
-  - Conversion and Validation
-    > Perform report conversion and validation to ensure that any generated reports are correctly formatted and meet the expected standards.
-
-  - Cleanup Environment
-    > Remove temporary files and reset the environment to avoid side effects on subsequent jobs.
+- Interface
+  > Document required arguments, environment variables, working directory, files, standard streams, dependencies, and exit codes. Map GitLab settings to that interface in the job. Keep pipeline context out of reusable functions. Send diagnostics to standard error and reserve standard output for documented results.
 
 ### 4.4. Rules
 
@@ -352,13 +329,27 @@ Preserve a deliberate pipeline-source matrix to ensure that all relevant scenari
 > [!NOTE]
 > Do not retain inherited rules without evaluating them. Add or remove branches according to the component's documented participation policy, and test the full matrix.
 
+### 4.5. Script Distribution
+
+- Runtime Contract
+  > Declare supported interpreter versions, Shell dialect (POSIX `sh` or Bash), CLI versions, and libraries. Match local and test environments to the runner and image. Invoke Bash explicitly for Bash features. Prefer preinstalled, pinned dependencies and the Python standard library. Justify additional interpreters against portability and maintenance costs.
+
+- Container Image
+  > Copy only the runtime scripts, modules, and required resources into a versioned image. For example, install both scanner scripts under `/opt/scanner/` and invoke `sh /opt/scanner/run.sh` from the job. Resolve the converter from its installed location and write reports under the consumer checkout. Pin the tested digest where supported.
+
+- Immutable Reference
+  > When an image is unsuitable, fetch a versioned bundle from the component project by immutable identifier. Verify its digest against a trusted pinned value before execution. Document network access and minimum permissions. Fail on retrieval or integrity errors. Never assume the consumer's `$CI_COMMIT_SHA` identifies the component revision.
+
+- Build and Promotion
+  > Build from the same sources exercised by unit tests. Install test frameworks, linters, and coverage tools separately in a development environment or test stage unless the delivered job itself requires them. Test the final package without mounting development sources, then promote that exact artifact. Do not maintain a second inline copy.
+
 ## 5. Shell and Data Safety
 
-Component interpolation occurs before YAML and shell execution. Every configurable input is consumer-controlled, so unsafe interpolation must not become executable shell syntax.
+GitLab resolves component inputs before the runner executes commands. Every configurable input is consumer-controlled, so unsafe interpolation must not become executable shell syntax.
 
 ### 5.1. Scalar Values
 
-Pass scalar values through environment variables.
+Map scalar inputs to job variables. Validate allowed values, required files, permissions, and executables before use. Reject unexpected options or use `--` before positional arguments where supported.
 
 ```yaml
   variables:
@@ -372,25 +363,28 @@ Pass scalar values through environment variables.
 
 ### 5.2. Array Values
 
-Do not word-split arbitrary arrays. Parse structured JSON and append each value as a distinct argument to the command.
+Keep native arrays in array-valued YAML fields. For a CLI that needs repeated flags, use a documented serialization. This example assumes a string input containing JSON and a runtime with `jq`. It rejects line breaks and null bytes that cannot survive the line-oriented argument loop.
 
 ```yaml
-  variables:
-    EXCLUDE_JSON: $[[ inputs.exclude ]]
-  script:
-    - |
-      exclude_file="$(mktemp)"
-      trap 'rm -f "$exclude_file"' EXIT
-      printf '%s\n' "$EXCLUDE_JSON" | jq -r '.[]' > "$exclude_file"
-      set -- scan
-      while IFS= read -r pattern; do
-        set -- "$@" --exclude "$pattern"
-      done < "$exclude_file"
-      tool "$@" "$CONTEXT_PATH"
+variables:
+  EXCLUDE_JSON: $[[ inputs.exclude_json ]]
+script:
+  - |
+    exclude_file="$(mktemp)" || exit $?
+    trap 'rm -f "$exclude_file"' EXIT
+    printf '%s\n' "$EXCLUDE_JSON" | jq -rs '
+      if length == 1 and (.[0] | type == "array" and
+        all(.[]; type == "string" and (test("[\r\n\u0000]") | not)))
+      then .[0][] else error("Expected one array of single-line strings") end
+    ' > "$exclude_file" || exit $?
+    set -- scan
+    while IFS= read -r pattern; do
+      set -- "$@" --exclude "$pattern"
+    done < "$exclude_file"
+    tool "$@" -- "$CONTEXT_PATH"
 ```
 
-> [!NOTE]
-> The temporary file keeps the argument-building loop in the current shell. Use a tool-native array mechanism when supported by the image shell.
+Prefer a native tool option when available. For more complex validation, use a Python module and pass an argument list to [subprocess.run](https://docs.python.org/3/library/subprocess.html) with `shell=False`. Check the return code explicitly or use `check=True` when every non-zero status is an error.
 
 ### 5.3. Paths and Secrets
 
@@ -416,6 +410,12 @@ Do not word-split arbitrary arrays. Parse structured JSON and append each value 
   > Grant only the roles and token scopes needed for the documented operation.
 
 ### 5.4. Failure Propagation
+
+- Exit Status
+  > Distinguish documented findings from execution errors. Stop on fatal errors. When findings still produce usable output, save the status, convert and validate the fresh report, then return the saved status. Fail visibly on conversion or validation errors. Identify the failing operation and resource without printing sensitive values.
+
+- Cleanup
+  > Use `after_script` only for optional work. It runs in a separate shell before artifact upload and its failure cannot turn a successful `script` into a failed job. Preserve report files until upload.
 
 - Failure Visibility
   > Do not hide a tool failure with an empty report or broad catch.
@@ -701,9 +701,55 @@ Document the minimum roles, scopes, and platform permissions required by the aut
 > [!TIP]
 > Do not request write, administrative, owner, or token-wide access without a documented operation that requires that level of access.
 
-## 8. Testing Matrix
+## 8. Testing Strategy
 
-Test the GitLab integration and the component's underlying behavior.
+Use the repository's existing tools when they cover the required behavior. Select one framework per purpose based on supported environments and isolation needs. Simple inline commands can be covered by job tests.
+
+### 8.1. Static Analysis
+
+| Language | Check           | Recommended Tooling                                                |
+| -------- | --------------- | ------------------------------------------------------------------ |
+| Shell    | Syntax          | `sh -n` for POSIX scripts or `bash -n` for Bash scripts.           |
+| Shell    | Static analysis | [ShellCheck](https://www.shellcheck.net/) with the target dialect. |
+| Shell    | Formatting      | [shfmt](https://github.com/mvdan/sh) with the matching language.   |
+| Python   | Static analysis | [Ruff](https://docs.astral.sh/ruff/) with `ruff check`.            |
+| Python   | Formatting      | `ruff format --check` or `black --check`.                          |
+| Python   | Type checking   | mypy or Pyright where applicable.                                  |
+
+### 8.2. Unit Testing
+
+Run extracted scripts independently of GitLab. Exercise functions directly and invoke entry points as subprocesses to check arguments, standard streams, and exit codes.
+
+| Language | Framework                                                   | Applicability                                            |
+| -------- | ----------------------------------------------------------- | -------------------------------------------------------- |
+| Shell    | [Bats-core](https://bats-core.readthedocs.io/en/stable/)    | Functions, CLI arguments, output, and status.            |
+| Shell    | [ShellSpec](https://shellspec.info/)                        | Functions, mocks, and compatibility across shells.       |
+| Python   | [pytest](https://docs.pytest.org/en/stable/)                | Parametrization, fixtures, mocks, and integration tests. |
+| Python   | [unittest](https://docs.python.org/3/library/unittest.html) | Standard-library tests without additional dependencies.  |
+
+Use deterministic fixtures and temporary directories. Isolate environment variables, filesystem state, network calls, subprocesses, and external services where practical. Cover success, boundaries, invalid arguments, missing dependencies, malformed data, and propagated failures.
+
+### 8.3. Integration Testing
+
+Run the template commands with the declared production interpreter, packaged scripts, and real tools in a clean workspace. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, report contents, and exit codes across representative inputs, modes, and failures. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
+
+### 8.4. Component Testing
+
+Self-include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [testing matrix](#9-testing-matrix) in GitLab. Also use a representative consumer project on supported runners to detect accidental reliance on the component checkout. Check authentication, artifact upload, report ingestion, and pipeline status. Exercise blocking failures with `allow_failure: false` in an isolated pipeline and verify any supported non-blocking policy separately.
+
+### 8.5. Regression Testing
+
+For each defect, add a reproducer at the lowest layer that exposes it. Retain representative input and expected output fixtures for conversion, normalization, and validation. Compare repeated runs for deterministic output and stable fingerprints. Protect existing inputs, defaults, report formats, and exit semantics.
+
+### 8.6. Test Reports and Coverage
+
+Prefer native JUnit XML or a maintained reporter. For Python, `pytest --junitxml=junit.xml` can be combined with `--cov=scripts --cov-report=xml:coverage.xml` using [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/reporting.html) when running from the example component directory. Alternatively, use [coverage.py](https://coverage.readthedocs.io/en/latest/commands/cmd_xml.html) to export Cobertura XML.
+
+Publish supported JUnit and meaningful coverage outputs with [GitLab report declarations](../SKILL.md#51-unit-test-reports) using paths relative to the project root. If reporting runs separately, save the test status first. Return it on test failure and fail the job if tests pass but required reporting fails. Use uncovered branches to guide new cases.
+
+## 9. Testing Matrix
+
+Apply the scenarios supported by the component contract.
 
 | Scenario              | Required Assertion                                                             |
 | --------------------- | ------------------------------------------------------------------------------ |
@@ -717,14 +763,14 @@ Test the GitLab integration and the component's underlying behavior.
 | Findings              | Expected findings use the valid report schema and trigger documented behavior. |
 | Tool failure          | The job fails and does not present an empty report as a successful result.     |
 | Conversion failure    | Invalid or missing tool output fails visibly.                                  |
+| Package availability  | A clean consumer resolves the tested scripts and dependencies.                 |
+| Argument boundaries   | Spaces and metacharacters remain data and invalid options fail safely.         |
+| Script failure        | A failing script fails the blocking job and pipeline even with valid reports.  |
+| Test reports          | GitLab displays expected test failures and annotates covered changed lines.    |
 | Repeated include      | Distinct configured names allow independent component instances.               |
 | Artifacts             | Paths, access, expiry, ordinary artifacts, and reports match the README.       |
 
-Include the component in `.gitlab-ci.yml` with `$CI_COMMIT_SHA`. This verifies the exact revision
-under review. Local GitLab CI execution complements but does not replace report ingestion,
-permission, authentication, and catalog behavior in an actual pipeline.
-
-## 9. Release Readiness
+## 10. Release Readiness
 
 Criteria before publishing to the CI/CD Catalog.
 
@@ -733,7 +779,7 @@ Criteria before publishing to the CI/CD Catalog.
 2. Valid Component Structure
     > At least one valid component exists under `templates/`.
 3. Component Tests
-    > Component tests pass on the release commit.
+    > Applicable static, unit, integration, regression, and GitLab component checks pass on the release commit.
 4. Release Job
     > A release job uses the GitLab `release` keyword after successful tests.
 5. Release Tag
@@ -747,4 +793,4 @@ Criteria before publishing to the CI/CD Catalog.
 9. External Dependencies
     > External component and image dependencies do not use moving references unintentionally.
 10. Reproducibility
-    > Consumers can reproduce a published version from an immutable tag or commit.
+    > Verify the released template resolves the exact image digest or immutable bundle tested without development dependencies.
