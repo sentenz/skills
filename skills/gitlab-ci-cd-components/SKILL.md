@@ -23,7 +23,7 @@ Instructions for AI coding agents that create, modify, review, test, and documen
   - [4.2. Scripts](#42-scripts)
   - [4.3. Handle Commands and Data Safely](#43-handle-commands-and-data-safely)
   - [4.4. Define Rules](#44-define-rules)
-  - [4.5. Publish Artifacts](#45-publish-artifacts)
+  - [4.5. Outputs and Artifacts](#45-outputs-and-artifacts)
 - [5. GitLab Reports](#5-gitlab-reports)
   - [5.1. Unit Test Reports](#51-unit-test-reports)
   - [5.2. Code Quality Reports](#52-code-quality-reports)
@@ -52,7 +52,10 @@ Instructions for AI coding agents that create, modify, review, test, and documen
 ## 2. Principles
 
 - Inspect Local Conventions
-  > Read neighboring component templates, the root `README.md`, `.gitlab-ci.yml` before designing a change. Preserve compatible public names and behavior.
+  > Inspect available templates, documentation, pipeline configuration, and project tooling. Preserve compatible public names and behavior.
+
+- Scope Requirements
+  > Apply contract, isolation, security, and compatibility checks to every component. Add checks for the capabilities it implements. Treat sample input names, commands, and policies as examples.
 
 - Portability
   > Use GitLab predefined variables and inputs instead of hard-coded instance URLs, project paths, registries, or consumer-specific stages.
@@ -124,8 +127,7 @@ A component is a self-contained pipeline configuration unit located under `templ
 
 2. Repository-Level Files
 
-    Keep the repository-level `README.md`, `.gitlab-ci.yml`, and applicable license file. Component
-    names should follow the repository's lowercase kebab-case convention.
+    Preserve the project documentation, pipeline configuration, and applicable license file. Follow repository naming conventions.
 
     ```plaintext
     templates/
@@ -136,26 +138,25 @@ A component is a self-contained pipeline configuration unit located under `templ
 
 ### 3.2. Component Specification
 
-Use the first YAML document for the `spec` and the second document for generated configuration:
+Define the specification first and the generated configuration second. This example requires a POSIX-compatible shell and a project checkout.
 
 ```yaml
-# SPDX-License-Identifier: Apache-2.0
 ---
 spec:
-  description: "Run the analysis tool and publish its report."
-  component: [name, reference]
+  description: "Check that the project README exists and is nonempty."
   inputs:
-    stage:
-      type: string
-      default: test
-      description: "The pipeline stage in which the analysis job runs."
     job:
       type: string
-      default: analysis-tool
-      description: "The name of the analysis job."
+      default: check-readme
+      description: "Name of the README check job."
 ---
 "$[[ inputs.job ]]":
-  stage: $[[ inputs.stage ]]
+  script:
+    - |
+      if [ ! -s README.md ] || [ ! -f README.md ]; then
+        echo "Expected a nonempty README.md in the project root" >&2
+        exit 1
+      fi
 ```
 
 - Delimiter
@@ -191,7 +192,7 @@ Treat inputs as a public application programming interface. Expose observable be
 > An input without `default` is required. Require it only when the component cannot operate safely without consumer intent.
 
 > [!TIP]
-> Group inputs by observable effect: identity, runner, behavior, artifacts, tool configuration, or dependencies. Refer to [Component Authoring](references/component-authoring.md#3-input-contract) matrix of **Input Contract** when designing a new contract.
+> Use the [input groups](references/component-authoring.md#33-common-input-groups) to identify meaningful choices. Omit groups the component does not need.
 
 > [!WARNING]
 > Do not expose passwords, tokens, or other secrets as component inputs. Keep sensitive values in masked, protected, or scoped CI/CD variables.
@@ -200,29 +201,17 @@ Treat inputs as a public application programming interface. Expose observable be
 
 ### 4.1. Isolate Configuration
 
-Apply configuration to component-owned jobs:
-
-```yaml
-"$[[ inputs.job ]]":
-  stage: $[[ inputs.stage ]]
-  image: $[[ inputs.image ]]
-  tags: $[[ inputs.tags ]]
-  before_script:
-    - | # Setup Environment or Define ARG Variables
-      mkdir -p "$REPORT_DIR"
-  script:
-    - | # Run Analysis
-      analysis-tool scan "$CONTEXT_PATH" --report "$report_dir/raw.json"
-```
-
 - Job Identity
-  > Use an input-driven job name. For multiple jobs, expose a common `job_prefix` or distinct input names.
+  > Use a component-specific name or configurable prefix. When supporting repeated inclusion, give each instance distinct job names and isolate shared resources.
 
 - Hidden Configuration
-  > Prefix hidden `extends` definitions with a component-specific namespace. Never use names such as `.base`, `.job`, or `.default`.
+  > Namespace hidden jobs and `extends` targets. Keep settings local to component jobs.
 
-- Images
-  > Use immutable image references when the registry and tool release model support them. Document a verified exception for a mutable analyzer image.
+- Execution Environment
+  > Declare required runner capabilities. Use tags only for runner selection and pin images when the executor uses them. Document host dependencies and any exceptions to immutable pinning. See [Identity and Execution Environment](references/component-authoring.md#41-identity-and-execution-environment).
+
+- Dependencies
+  > Declare only necessary [dependencies](references/component-authoring.md#42-dependencies). Distinguish job order from artifact transfer and separate runtime requirements from development tooling.
 
 ### 4.2. Scripts
 
@@ -242,16 +231,16 @@ Apply configuration to component-owned jobs:
 
   ```yaml
   variables:
-    CONTEXT_PATH: $[[ inputs.context_path ]]
+    TARGET: $[[ inputs.target ]]
   script:
-    - analysis-tool scan "$CONTEXT_PATH"
+    - test -f "$TARGET"
   ```
 
 - Command Safety
   > Quote dynamic paths and values at the command boundary. Parse arrays as structured data and pass each resulting value as a distinct argument. Do not expand arbitrary inputs with `eval`, unquoted command substitution, or whitespace splitting.
 
 - Command Separation
-  > Separate setup, the primary command, report conversion, and validation. Convert only after a status that promises fresh output. This example assumes a validated, job-owned output path with an existing parent directory and exit code 1 for findings. Adapt the accepted codes to the tool contract.
+  > Separate setup, execution, and required post-processing. For report producers, convert only after a status that promises fresh output. This example assumes a validated, job-owned output path with an existing parent directory and exit code 1 for findings. Adapt the accepted codes to the tool contract.
 
   ```yaml
   script:
@@ -276,25 +265,18 @@ Apply configuration to component-owned jobs:
 
 ### 4.4. Define Rules
 
-Place consumer-provided rules first, then define the component's documented fallback matrix. The existing analysis components use this order:
+Define when the job participates and when it must be excluded. Order [job rules](https://docs.gitlab.com/ci/jobs/job_rules/) by intended precedence. The first matching rule decides the outcome. Document whether consumer rules can override defaults and test conflicting and unmatched conditions. See [Rules](references/component-authoring.md#44-rules).
 
-1. Consumer rules.
-2. Scheduled pipeline modes.
-3. Merge request behavior.
-4. Branch behavior.
-5. Final exclusion rule.
+### 4.5. Outputs and Artifacts
 
-Store the schedule input in a job-local variable, insert consumer rules first, and preserve the repository's supported fallbacks. Adapt the matrix when the component contract differs. The [Component Authoring](references/component-authoring.md) reference contains the complete pattern. Test every supported mode.
+- Output Contract
+  > Identify each consumer-visible result, including generated files, build products, packages, documentation, diagnostics, reports, and external changes. Document its destination, availability, integrity checks, and behavior on failure. A check may communicate its outcome through job status alone.
 
-### 4.5. Publish Artifacts
+- Delivery
+  > Use `artifacts:paths` for files needed after a job and [GitLab Reports](#5-gitlab-reports) for typed results. Identify downstream consumers and any transfer dependencies. For external publication, document the destination, version, required authority, and behavior on retry.
 
-Declare typed reports in the producing job. Add ordinary artifacts when consumers need downloadable files. Document paths, access, expiry, and upload conditions.
-
-- Access
-  > Use the least exposure required; `developer` is the local default for private diagnostic artifacts.
-
-- Retention
-  > Set an explicit, short lifetime for diagnostic artifacts unless retention has a documented requirement.
+- Lifecycle
+  > Choose collision-free names and project-relative artifact paths. Publish complete outputs, restrict access to intended readers, and set retention to cover downstream use. Set `artifacts:when` according to the purpose of the ordinary archive. Exclude secrets and stale files.
 
 ## 5. GitLab Reports
 
@@ -383,11 +365,11 @@ Write the root `README.md` for component consumers and the CI/CD Catalog.
 
 3. Details
 
-   Describe each component, underlying tool, image source, and external behavior. Link authoritative documentation at first material use.
+   Describe the outcome, side effects, and applicable tool or image sources. Link authoritative documentation at first material use.
 
 4. Component Usage
 
-   Organize usage around consumer decisions before listing examples. Explain mode, target, scanner, format, and output-selection inputs when the tool distinguishes those concerns. State supported values and command-specific limitations next to the input that controls them.
+   Organize usage around consumer decisions before listing examples. Describe the choices that affect execution and outputs. State supported values and command-specific limitations next to the input that controls them.
 
    ```yaml
    include:
@@ -395,24 +377,24 @@ Write the root `README.md` for component consumers and the CI/CD Catalog.
    ```
 
    - Scenario Examples
-     > Add complete, executable examples only for distinct consumer scenarios. Do not present scanner, policy, or output selectors as standalone tool commands when the underlying CLI exposes them as flags.
+     > Add complete, executable examples only for distinct consumer scenarios. Supply every required input and use the smallest example that demonstrates each behavior.
 
    - Repeated Inclusion
-     > State that separate modes or policies require distinct `job` inputs. Use repeated examples only when collision-free inclusion is meaningful.
+     > Show how supported instances avoid name and output collisions. Use repeated examples only when collision-free inclusion is meaningful.
 
    - Experimental Features
      > Put experimental requirements and limitations beside the affected usage example rather than in a distant general note.
 
    > [!TIP]
-   > Keep custom examples synchronized with declared inputs, validate every snippet as YAML, and show required artifact paths for generated reports. Use published semantic versions for normal consumption, reserve `$CI_COMMIT_SHA` for self-inclusion.
+   > Keep custom examples synchronized with declared inputs, validate every snippet as YAML, and document how to retrieve results. Prefer an exact release or commit for consumers and `$CI_COMMIT_SHA` for self-inclusion.
 
 5. Inputs
 
-   Synchronize the table with `spec:inputs` entry with its actual default, type constraints, options, and effect.
+   Match each row to a declared input, including type, default or required status, constraints, and effect.
 
 6. Outputs
 
-   List ordinary artifacts, report artifacts, report paths, and their upload and failure conditions.
+   Document the [output contract](#45-outputs-and-artifacts), including externally visible side effects.
 
 7. Prerequisites
 
@@ -420,19 +402,15 @@ Write the root `README.md` for component consumers and the CI/CD Catalog.
 
 8. Configuration
 
-    - Internal Configuration
-      > Document supported internal and external configuration files, discovery behavior, and safe override rules. Include dependency and permission tables when the component requires them.
-
-    - External Configuration
-      > Document supported external configuration files, discovery behavior, and safe override rules. Include dependency and permission tables when the component requires them.
+   Describe applicable configuration sources, discovery order, precedence, and safe overrides.
 
 ## 7. Workflow
 
-Execute these steps in order. Return to an earlier step when a quality gate exposes a defect.
+Apply the relevant steps in order. Return to an earlier step when a quality gate exposes a defect.
 
 1. Inspect
 
-    Read the templates, README, pipeline, Makefile, and supporting implementation. Record public names, inputs, rules, images, reports, and test conventions.
+    Inspect the repository and discover its [validation commands](#8-commands). Record public names, inputs, rules, images, reports, and test conventions.
 
 2. Define the Contract
 
@@ -448,19 +426,19 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
 
 5. Implement the Job
 
-    Configure image, job name, stage, runner tags, commands, rules, and artifacts. Apply the [script criteria](#42-scripts) and package extracted code from the revision under test.
+    Define job identity and execution behavior. Configure runner selection, dependencies, and participation rules where needed. Apply the [script criteria](#42-scripts) and package extracted code from the revision under test.
 
-6. Integrate Reports
+6. Define Outputs
 
-    Select the report contract, validate fresh output, and declare its publication path. Define how findings, empty results, and operational errors affect the job.
+    Verify the expected outcome and failure semantics. For published outputs, validate content, delivery, access, and retention.
 
 7. Validate
 
     - Test Scripts
-      > Follow the [testing strategy](references/component-authoring.md#8-testing-strategy). Run language checks and independent unit tests, add regression cases for fixes, then exercise the packaged implementation in the production runtime.
+      > Follow the [testing strategy](references/component-authoring.md#8-testing-strategy). Check scripts independently, add regression cases for fixes, and exercise any packaged implementation in the production runtime.
 
     - Validate Locally
-      > Use the repository's **Make Tasks** to list, validate, and preview the expanded configuration.
+      > Use available checks to inspect the expanded configuration and job graph.
 
     - Validate Configuration and Fixtures
       > Parse YAML and check representative fixtures against each target format before running expensive jobs.
@@ -468,13 +446,11 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
 8. Self-Inclusion Coverage
 
     - `.gitlab-ci.yml`
-      > Include the component from `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Exercise representative defaults, custom inputs, reports, failures, schedules, and repeated inclusion with distinct job names.
+      > Include the component from `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Supply required inputs. Exercise the applicable [testing matrix](references/component-authoring.md#9-testing-matrix).
 
       ```yaml
       include:
-      - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/component@$CI_COMMIT_SHA
-        inputs:
-          allow_failure: false
+        - component: $CI_SERVER_FQDN/$CI_PROJECT_PATH/check-readme@$CI_COMMIT_SHA
       ```
 
 9. Update Documentation
@@ -483,28 +459,27 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
 
 10. Verify
 
-    Run the smallest available validation commands that cover the change. Verify runner compatibility, failure propagation, artifact publication, and report ingestion in an actual GitLab consumer pipeline.
+    Run the smallest available validation commands that cover the change. Confirm runner compatibility, failure propagation, and promised results in an actual GitLab consumer pipeline.
 
 ## 8. Commands
 
-Run CI/CD commands from the repository root. Verify that each Make Task exists before using it. Reuse the pinned `gitlab-ci-local` version supplied by the Makefile rather than choosing another runner version.
+Discover commands in contributor documentation, CI jobs, task definitions, and package scripts. Prefer the repository's pinned tools and documented working directory. Select checks by purpose.
 
-| Command                                          | Purpose                                            |
-| ------------------------------------------------ | -------------------------------------------------- |
-| `make cicd-gcl-help`                             | Display GitLab CI Local help.                      |
-| `make cicd-gcl-list`                             | List jobs active under the current pipeline rules. |
-| `make cicd-gcl-list-all`                         | List all jobs, including rule-excluded jobs.       |
-| `make cicd-gcl-validate`                         | Validate the job dependency chain.                 |
-| `make cicd-gcl-preview`                          | Preview the expanded CI/CD configuration.          |
-| `make cicd-gcl-run`                              | Run the local GitLab CI pipeline.                  |
-| `make cicd-gcl-run-job CICD_GCL_JOB=<job>`       | Run one named local job.                           |
-| `make cicd-gcl-run-stage CICD_GCL_STAGE=<stage>` | Run all local jobs in one stage.                   |
+| Purpose        | Validation                                                                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Syntax         | Parse YAML and run applicable language checks.                                                                                                      |
+| Configuration  | Use [GitLab CI Lint](https://docs.gitlab.com/ci/yaml/lint/) on a consuming configuration. Inspect resolved includes, jobs, rules, and dependencies. |
+| Implementation | Run isolated script tests and applicable regression fixtures.                                                                                       |
+| Runtime        | Exercise the packaged implementation on the supported host or container runtime.                                                                    |
+| Local pipeline | Preview and run representative jobs with a supported local runner when available.                                                                   |
+| GitLab         | Verify self-inclusion, consumer behavior, permissions, and delivery in real pipelines.                                                              |
+| Release        | Check the versioned reference and distribution path. Verify catalog publication when applicable.                                                    |
+
+- Optional Make Integration
+  > If the repository wraps `gitlab-ci-local`, confirm the targets exist before using them. For example, run `make cicd-gcl-list`, `make cicd-gcl-validate`, and `make cicd-gcl-preview` before `make cicd-gcl-run`. Use the project's equivalents elsewhere.
 
 > [!NOTE]
-> The Makefile exposes `CICD_GCL_VERSION`, `CICD_GCL_FILE`, and `CICD_GCL_ARGS`. Use
-`CICD_GCL_FILE` to select another pipeline file and append only supported GitLab CI Local flags through `CICD_GCL_ARGS`. Run `list`, `validate`, and `preview` before `run`. Prefer a named job or stage while iterating, then run the complete pipeline when integration depends on multiple jobs.
->
-> A local success does not replace self-inclusion, report ingestion, authentication, permission, or release checks in an actual GitLab pipeline.
+> The CI Lint interface simulates a default-branch push. Test other supported pipeline sources separately. Local simulation cannot verify GitLab permissions, report ingestion, or release publication.
 
 ## 9. Style Guide
 
@@ -521,7 +496,7 @@ Run CI/CD commands from the repository root. Verify that each Make Task exists b
   > Keep argument parsing and file access at the entry point. Use importable functions with explicit parameters and return values. Follow repository formatting and typing conventions.
 
 - Naming
-  > Use lowercase kebab-case component names and stable, descriptive input names. Preserve public names after release unless a major-version migration is intended.
+  > Follow local naming conventions. Prefer lowercase kebab-case for new component names and stable, descriptive input names. Preserve public names after release unless a major-version migration is intended.
 
 - Examples
   > Keep examples minimal, complete, valid, and synchronized with real input names and defaults. Use `yaml`, `json`, `bash`, `python`, and `plaintext` fences accurately.
@@ -541,13 +516,16 @@ A component change is complete only when every applicable gate passes.
 | Portability   | No instance URL, project path, or consumer-specific configuration is hard-coded.   |
 | Isolation     | No global keyword or collision-prone hidden name leaks into the consumer pipeline. |
 | Security      | Images, arguments, credentials, permissions, and artifacts follow least privilege. |
-| Behavior      | Success, findings, command failure, schedules, rules, and repeated includes match. |
+| Behavior      | Job outcomes and participation match the contract across supported scenarios.      |
 | Scripts       | Static checks, unit tests, and regression cases pass for the affected logic.       |
 | Distribution  | A clean consumer runs the tested package without a component checkout.             |
 | Failures      | Script errors reach the job and pipeline under the documented failure policy.      |
+| Outputs       | Consumers receive complete results through the declared channels.                  |
 | Reports       | GitLab displays valid results. Invalid reports and producer failures stay visible. |
 | Documentation | README examples, inputs, outputs, prerequisites, and links match the template.     |
-| Validation    | Available parser, linter, local pipeline, and real GitLab checks pass.             |
+| Validation    | Applicable checks pass. Record unverified behavior and environment limitations.    |
+
+Use [Release Readiness](references/component-authoring.md#10-release-readiness) before distributing a new version.
 
 ## 11. Resources
 

@@ -17,7 +17,7 @@ Detailed implementation guidance for reusable GitLab CI/CD components.
   - [3.2. Required Inputs](#32-required-inputs)
   - [3.3. Common Input Groups](#33-common-input-groups)
 - [4. Job Contract](#4-job-contract)
-  - [4.1. Identity and Images](#41-identity-and-images)
+  - [4.1. Identity and Execution Environment](#41-identity-and-execution-environment)
   - [4.2. Dependencies](#42-dependencies)
   - [4.3. Scripts](#43-scripts)
   - [4.4. Rules](#44-rules)
@@ -56,7 +56,11 @@ Detailed implementation guidance for reusable GitLab CI/CD components.
   - [8.5. Regression Testing](#85-regression-testing)
   - [8.6. Test Reports and Coverage](#86-test-reports-and-coverage)
 - [9. Testing Matrix](#9-testing-matrix)
+  - [9.1. Core Checks](#91-core-checks)
+  - [9.2. Capability Checks](#92-capability-checks)
 - [10. Release Readiness](#10-release-readiness)
+  - [10.1. Versioning and Distribution](#101-versioning-and-distribution)
+  - [10.2. CI/CD Catalog Publication](#102-cicd-catalog-publication)
 
 ## 1. Project Layout
 
@@ -127,26 +131,7 @@ A component project intended for catalog release should follow a clear structure
 
 ## 2. Template Contract
 
-Start an optional license comment, then define the specification and generated configuration.
-
-```yaml
-# SPDX-License-Identifier: Apache-2.0
----
-spec:
-  description: "Run the scanner and publish a GitLab Code Quality report."
-  inputs:
-    stage:
-      type: string
-      default: test
-      description: "The pipeline stage in which the scanner job runs."
-    job:
-      type: string
-      default: analysis-scanner
-      description: "The name of the scanner job."
----
-"$[[ inputs.job ]]":
-  stage: $[[ inputs.stage ]]
-```
+Start with the [minimal working component](../SKILL.md#32-component-specification). Describe the result consumers can observe. Keep the public specification separate from generated jobs. Add context fields only when execution depends on them.
 
 ### 2.1. Specification
 
@@ -172,9 +157,9 @@ spec:
 
   ```yaml
   spec:
-    component: [name, version, reference]
+    component: [name, reference]
   ---
-  "$[[ inputs.job ]]":
+  component-metadata:
     variables:
       COMPONENT_NAME: $[[ component.name ]]
       COMPONENT_REF: $[[ component.reference ]]
@@ -183,7 +168,7 @@ spec:
   ```
 
 - Version Fallback
-  > `component.version` has a value for a published catalog version. Branch and commit references leave it empty. Use the following fallback for a display label when both fields are declared.
+  > `component.version` has a value for a published catalog version. Branch and commit references leave it empty. Use the following fallback for a display label when `version` and `reference` are declared.
 
   ```yaml
     variables:
@@ -230,7 +215,7 @@ An input without `default` is required by the component.
 ```yaml
     target:
       type: string
-      description: "The repository-relative path that the component analyzes."
+      description: "The repository-relative path to process."
 ```
 
 > [!NOTE]
@@ -242,64 +227,59 @@ classification.
 
 ### 3.3. Common Input Groups
 
-| Group        | Typical Inputs                                                  | Purpose                                    |
-| ------------ | --------------------------------------------------------------- | ------------------------------------------ |
-| Identity     | `job`, `stage`                                                  | Integrate without merge collisions.        |
-| Runner       | `image`, `tags`                                                 | Select the execution environment.          |
-| Failure      | `allow_failure`, `rules`                                        | Control participation and blocking policy. |
-| Schedule     | `schedule`                                                      | Control scheduled pipeline behavior.       |
-| Artifacts    | `artifacts_access`, `artifacts_paths`, `artifacts_expire_in`    | Control ordinary artifact publication.     |
-| Tool         | `context_path`, `config_filepath`, `report_filepath`, `exclude` | Configure scanning scope and output.       |
-| Dependencies | `needs`, `dependencies`                                         | Declare upstream job relationships.        |
+Select groups from the component's behavior. The names below are examples. Expose a setting only when a consumer needs to control it.
 
-> [!TIP]
-> Do not add an input because another component exposes the same name. The input must alter this component's observable contract.
+| Group          | Example Inputs            | Decision                                |
+| -------------- | ------------------------- | --------------------------------------- |
+| Identity       | `job`, `job_prefix`       | How are instances distinguished?        |
+| Execution      | `stage`, `tags`, `image`  | Where and when can the job run?         |
+| Configuration  | `config_file`             | Which settings apply and in what order? |
+| Behavior       | `mode`, `dry_run`         | Which operation should run?             |
+| Resources      | `target`, `service_url`   | Which files or services are used?       |
+| Dependencies   | `needs` or `dependencies` | Which jobs or files are required?       |
+| Outputs        | `output_path`, `format`   | What is delivered and where?            |
+| Failure Policy | `allow_failure`           | Which failures block the pipeline?      |
+| Participation  | `rules`, `schedule`       | Which pipeline events include the job?  |
 
 ## 4. Job Contract
 
-### 4.1. Identity and Images
+### 4.1. Identity and Execution Environment
 
 - Job Identity
-  > Use an input-driven job name for traceability and collisions avoidance with other jobs.
+  > Namespace jobs and hidden templates. If multiple instances can run together, provide a unique name or prefix for each and check output paths, cache keys, and external destinations for collisions.
 
-  ```yaml
-  "$[[ inputs.job ]]":
-  ```
+- Runner Selection
+  > Identify supported executors, operating systems, architectures, interpreters, network access, and required services. Use tags when needed to select eligible runners. Verify the actual runtime on each supported executor.
 
-  > [!NOTE]
-  > Expose distinct names or one common prefix for multiple jobs. Hidden `extends` definitions must use a component-specific namespace. Avoid `.base`, `.scanner`, and `.default`.
+- Host Execution
+  > For shell executors, document host prerequisites and check them before changing the workspace. Do not rely on a job image to provision the host.
 
-- Image
-  > Prefer an immutable image for reproducibility and security.
-
-  ```yaml
-    image:
-      name: registry.example.com/tool:v1.2.3@sha256:<digest>
-      entrypoint: [""]
-  ```
-
-  > [!TIP]
-  > Use an image digest when the registry and release process support stable manifests. Record an authoritative reason when a tool uses mutable analyzer tags that cannot be digest-pinned reliably.
-
-- Runner
-  > Configure runner tags to select the appropriate execution environment.
+- Container Execution
+  > Pin the image by digest where supported. Verify platform, shell, entry point, installed tools, and filesystem permissions. Document exceptions to immutable pinning. Override an entry point only when necessary for the runner to execute the job.
 
 ### 4.2. Dependencies
 
-Declare job dependencies explicitly. Use `needs` for job ordering and artifact selection. Avoid combining `needs` and `dependencies` in the same job.
+Record each dependency's source, compatible version, permissions, availability, and failure behavior. Minimize coupling to other jobs and consumer infrastructure.
+
+| Dependency     | Guidance                                                                                                                               |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Component      | Prefer the same revision for local components. Pin external components to an exact release or SHA.                                     |
+| Execution      | Use stage order when sufficient. Add `needs` for explicit ordering. Use `needs:optional` only when the job can run without the producer. |
+| Artifact       | With `needs`, set `artifacts` for each upstream job. Otherwise use `dependencies` to restrict downloads from earlier stages. |
+| Runtime        | Declare interpreters, tools, modules, and packages in the [runtime contract](#45-script-distribution).                                 |
+| Infrastructure | Document runner capabilities, services, storage, and readiness checks.                                                                 |
+| External       | Identify registry or API endpoints, authentication, timeouts, and safe retry behavior.                                                 |
+| Development    | Isolate formatters, test frameworks, and build tools from the distributed runtime.                                                     |
+
+Avoid combining `needs` and `dependencies` in one job. This example waits for two jobs but downloads artifacts only from `build`. Use these names only when the pipeline provides them.
 
 ```yaml
-  needs: $[[ inputs.needs ]]
+needs:
+  - job: build
+    artifacts: true
+  - job: verify
+    artifacts: false
 ```
-
-- Dependency Management
-  > Minimize dependencies on other components.
-
-- External Catalog Components
-  > Pin an external catalog component to a published release instead of a moving branch or `~latest`.
-
-- Repository-Local Dependencies
-  > Prefer a repository-local dependency at the same revision when the design supports it. Review each dependency's required permissions and data flow.
 
 ### 4.3. Scripts
 
@@ -322,16 +302,19 @@ Start with the tool's native flags, output formats, and exit codes. Skip custom 
 
 ### 4.4. Rules
 
-Preserve a deliberate pipeline-source matrix to ensure that all relevant scenarios are covered and tested.
+1. Identify supported sources and conditions, such as merge requests, tags, branch pushes, schedules, or downstream pipelines. Omit custom rules when the default job behavior meets the contract.
+2. Define inclusion, exclusion, manual execution, and blocking policy for each relevant case. Order narrow exceptions before broader matches. If no rule matches, GitLab omits the job.
+3. If consumer rules are accepted, specify whether they replace or extend defaults. Prepend them only when consumers may override later conditions. Test overlaps and avoid introducing duplicate push and merge request pipelines.
 
-1. Consumer-provided Rules
-2. Scheduled Modes
-3. Merge Request Behavior
-4. Branch Behavior
-5. Final Exclusion
+For example, a job limited to scheduled runs and default-branch pushes can use the following rules.
 
-> [!NOTE]
-> Do not retain inherited rules without evaluating them. Add or remove branches according to the component's documented participation policy, and test the full matrix.
+```yaml
+rules:
+  - if: '$CI_PIPELINE_SOURCE == "schedule"'
+  - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+```
+
+For the optional [schedule input example](#31-types-and-constraints), `never` excludes schedules, `only` excludes other sources, and `always` adds schedules to the otherwise eligible sources. Test each supported mode against the documented fallback.
 
 ### 4.5. Script Distribution
 
@@ -357,9 +340,10 @@ Map scalar inputs to job variables. Validate allowed values, required files, per
 
 ```yaml
   variables:
-    CONTEXT_PATH: $[[ inputs.context_path ]]
+    TARGET: $[[ inputs.target ]]
   script:
-    - tool scan "$CONTEXT_PATH"
+    - test -f "$TARGET"
+    - tool process -- "$TARGET"
 ```
 
 > [!NOTE]
@@ -393,16 +377,16 @@ Prefer a native tool option when available. For more complex validation, use a P
 ### 5.3. Paths and Secrets
 
 - Paths
-  > Quote every path variable.
+  > Quote paths and check the required file type, readability, and destination permissions.
 
 - Create Parent Directories
-  > Create parent directories before writing reports.
+  > Create required directories before writing outputs.
 
 - Normalize or Reject Paths
   > Normalize or reject paths that escape the repository when output must be repository-relative.
 
 - Prevent Overwrites
-  > Prevent report paths from overwriting credentials, executables, or unrelated project files.
+  > Prevent output paths from overwriting credentials, executables, or unrelated project files.
 
 - Credential Management
   > Keep credentials in masked and protected CI/CD variables.
@@ -540,10 +524,10 @@ Require each entry to be an object with string values for the description, rule 
 Document the component in a clear and structured manner, providing all necessary details for consumers to understand and use it effectively.
 
 - Structured Sections
-  > The structured dependency, input, output, permission, usage, and configuration sections are recommended for all components.
+  > Describe the outcome and smallest valid use. Include only supported inputs, dependencies, configuration, outputs, and side effects.
 
 - Conditional Prerequisites
-  > The prerequisite subsections are conditional. Include only the prerequisite subsections that are relevant to the component.
+  > Include only the resources, authentication, and permissions required by the documented operations.
 
 - Admonitions
   > Use admonitions such as `[!NOTE]`, `[!TIP]`, and `[!WARNING]` to highlight important information, tips, and warnings for the component consumers.
@@ -610,7 +594,7 @@ Component project summary.
 
 ### 7.2. Details
 
-Define the component and underlying tool in neutral technical language. Link to the tool, official documentation, and image source at first material use.
+Describe what the component reads, changes, and produces. Link relevant tools, images, and services at first use.
 
 > [!NOTE]
 > State experimental limitations adjacent to the affected behavior rather than burying them in a general note.
@@ -625,49 +609,50 @@ Define the component and underlying tool in neutral technical language. Link to 
   ```
 
 - Include Statement
-  > Show a complete default include for the component in a pipeline.
+  > Show the smallest valid include. Supply required inputs when present.
 
   ```yaml
   include:
-    - component: $CI_SERVER_FQDN/path/to/component-project/scanner@1.0.0
+    - component: $CI_SERVER_FQDN/path/to/component-project/check-readme@1.0.0
   ```
 
 #### 7.3.1. Usage
 
 - Scenario Examples
-  > Add one complete `include:component` example per meaningful consumer scenario, such as filesystem, image, repository, configuration, SBOM, custom output, filtering, or caching. Keep snippets minimal, executable, and limited to declared inputs with real expected value shapes.
+  > Add one complete `include:component` example per meaningful consumer scenario, such as validating a file, building a package, publishing documentation, or deploying to a test environment. Keep snippets minimal, executable, and limited to declared inputs with real expected value shapes.
 
 - Report Paths
-  > Show the typed report declaration or ordinary artifact path appropriate to the example. Do not imply that an output is published merely because the scanner writes it into the workspace.
+  > Show the typed report declaration or ordinary artifact path appropriate to the example. Do not imply that an output is published merely because the job writes it into the workspace.
 
 - Repeated Inclusion
-  > Explain that independent modes or policies should be included repeatedly with distinct `job` inputs. Document the upstream `needs` and `dependencies` relationship when one scenario consumes another scenario's report or generated target.
+  > Show distinct names and isolated destinations when repeated inclusion is supported. Document any upstream job or artifact relationship using the [dependency guidance](#42-dependencies).
 
 - Feature Boundaries
   > Document runner, network, credential, and platform prerequisites where the affected example is introduced. Place experimental limitations beside that example instead of burying them in a general note.
 
 > [!TIP]
-> Add a custom input example only when it clarifies a meaningful consumer choice. Use a published semantic version for normal consumption and `$CI_COMMIT_SHA` for self-inclusion. Do not present `~latest` as a stable production pin. Validate each usage snippet as YAML and test representative scenarios in the component project's self-inclusion pipeline. An example is part of the public contract when it exercises a declared input or output.
+> Add a custom input example only when it clarifies a meaningful consumer choice. Use an exact release or commit for normal consumption and `$CI_COMMIT_SHA` for self-inclusion. Do not present `~latest` as a stable production pin. Validate each usage snippet as YAML and test representative scenarios in the component project's self-inclusion pipeline. An example is part of the public contract when it exercises a declared input or output.
 
 #### 7.3.2. Inputs
 
 Synchronize each README input row with `spec:inputs` in the component specification.
 
-| Input   | Default | Required | Description                                         |
-| ------- | ------- | -------- | --------------------------------------------------- |
-| `stage` | `test`  | `true`   | The pipeline stage in which the component job runs. |
-| `job`   | `unit`  | `true`   | The name of the job that produces the output.       |
+For example, the [README check](../SKILL.md#32-component-specification) accepts one optional input. For an input without a default, mark it required and omit the default value.
+
+| Input | Type   | Default        | Required | Description                   |
+| ----- | ------ | -------------- | -------- | ----------------------------- |
+| `job` | string | `check-readme` | `false`  | Name of the README check job. |
 
 - Accepted Options
   > List the accepted values for the input, whether it is required, and any constraints on its format or units. Include accepted options, required status, and unit or format constraints when relevant.
 
 #### 7.3.3. Outputs
 
-Document each output produced by the component, including its name, access method, paths, expiry, and conditions under which it is generated.
+Document each result and its retrieval method, lifetime, and availability. For an external change, identify the destination and retry behavior. For a status-only check, describe success and failure. The following rows illustrate file outputs.
 
 | Output     | Access Method             | Paths              | Expiry   | Conditions     | Description                                  |
 | ---------- | ------------------------- | ------------------ | -------- | -------------- | -------------------------------------------- |
-| `artifact` | `job`                     | `path/to/artifact` | `1 week` | `on_success`   | The main build artifact produced by the job. |
+| `artifact` | `artifacts:paths`         | `path/to/artifact` | `1 week` | `on_success`   | The main build artifact produced by the job. |
 | `report`   | `artifacts:reports:junit` | `reports/unit.xml` | `1 week` | When generated | Test results, including failed cases.        |
 
 - Conditions
@@ -697,35 +682,23 @@ access requirements by the effect they have on the consumer.
 
 Document how the component obtains identity. Identify a predefined token or consumer-managed CI/CD variable by name, never by value. State masking, protection, scope, and environment restrictions.
 
-- No External Credential
-  > The component requires no additional authentication beyond the identity supplied by GitLab CI/CD.
+- No Additional Authentication
+  > Omit this subsection or state that no extra credentials are needed.
 
-  | Resource | Access | Purpose                                         |
-  | -------- | ------ | ----------------------------------------------- |
-  | API      | Read   | Access the GitLab API for component operations. |
+- GitLab Job Token
+  > For `CI_JOB_TOKEN`, identify the resource, supported operation, and any cross-project access requirements.
 
-- `<CI/CD Variable or Token Name>`
-  > Identify where the masked and protected consumer-managed credential is used, its required scope, and the external destination that receives it. Do not expose the value in logs or examples.
-
-  | Resource          | Access | Purpose                             |
-  | ----------------- | ------ | ----------------------------------- |
-  | Packages registry | Read   | Pull the component's scanner image. |
-  | Source repository | Read   | Analyze tracked project files.      |
-
-- `CI_JOB_TOKEN`
-  > State the exact GitLab resource and operation for which the job token is used, including the destination and minimum scope.
-
-> [!NOTE]
-> Never require secrets as component inputs or provide examples that render secret values in logs. When the component uses no external credential, state that no additional authentication is required or omit the subsection when the absence is evident from the public contract.
+- External Identity
+  > Identify the issuer or variable name, destination, minimum scope, validity period, and restrictions. Keep secrets out of component inputs, examples, logs, and outputs.
 
 #### 7.4.3. Permissions
 
-Document the minimum roles, scopes, and platform permissions required by the authenticated identity to perform the component's operations.
+Document the minimum roles, scopes, and platform permissions required by each identity. Keep only applicable rows and distinguish runner privileges from job credentials.
 
 | Resource                | Access | Purpose                                       |
 | ----------------------- | ------ | --------------------------------------------- |
-| Project checkout        | Read   | Analyze or package the tracked project files. |
-| Component scanner image | Pull   | Start the pinned component job image.         |
+| Project checkout        | Read   | Read files needed by the job.                 |
+| Execution image         | Pull   | Start the pinned component job image.         |
 | GitLab job artifacts    | Read   | Fetch declared upstream artifacts.            |
 | GitLab job artifacts    | Write  | Publish configured output and reports.        |
 | `<external-resource>`   | Read   | Perform the documented external operation.    |
@@ -766,11 +739,11 @@ Use deterministic fixtures and temporary directories. Isolate environment variab
 
 ### 8.3. Integration Testing
 
-Run the template commands with the declared production interpreter, packaged scripts, and real tools in a clean workspace. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, and exit codes. Apply [Report Validation](#63-report-validation) to the generated files, including repeated runs in the same workspace. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
+Exercise applicable job commands, scripts, services, and tools in a clean workspace using the supported runtime. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, and exit codes. Apply [Report Validation](#63-report-validation) to the generated files, including repeated runs in the same workspace. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
 
 ### 8.4. Component Testing
 
-Self-include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [testing matrix](#9-testing-matrix) in GitLab. Also use a representative consumer project on supported runners to detect accidental reliance on the component checkout. Check authentication, artifact upload, report ingestion, and pipeline status. Exercise blocking failures with `allow_failure: false` in an isolated pipeline and verify any supported non-blocking policy separately.
+Self-include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [testing matrix](#9-testing-matrix) in GitLab. Also use a representative consumer project on supported runners to detect accidental reliance on the component checkout. Verify pipeline status and any required authentication, artifact upload, or report ingestion. Exercise blocking failures in an isolated pipeline using the supported failure policy and verify non-blocking behavior separately where supported.
 
 ### 8.5. Regression Testing
 
@@ -784,51 +757,47 @@ Publish supported JUnit and meaningful coverage outputs with [GitLab report decl
 
 ## 9. Testing Matrix
 
-Apply the scenarios supported by the component contract.
+### 9.1. Core Checks
 
-| Scenario              | Required Assertion                                                             |
-| --------------------- | ------------------------------------------------------------------------------ |
-| Default include       | The expected component job exists and uses documented defaults.                |
-| Custom job and stage  | The renamed job appears in the configured stage without collisions.            |
-| Valid rules           | Consumer rules and component fallback produce the intended job matrix.         |
-| Scheduling `never`    | The component skips scheduled pipelines.                                       |
-| Scheduling `only`     | The component runs only in scheduled pipelines.                                |
-| Scheduling `always`   | The component retains scheduled and non-scheduled behavior.                    |
-| Valid report          | GitLab displays the expected cases, findings, measurements, or licenses.       |
-| Empty result          | A successful empty run follows the selected format's contract.                 |
-| Tool failure          | The original error remains visible and no stale report is published.           |
-| Invalid output        | Missing, truncated, malformed, or incompatible required reports fail the job.  |
-| Processing failure    | Conversion or validation errors fail visibly without publishing partial data.  |
-| Multiple reports      | Supported files combine as documented or remain separate where required.       |
-| Baseline              | A known change appears against a comparable target-branch report.              |
-| Package availability  | A clean consumer resolves the tested scripts and dependencies.                 |
-| Argument boundaries   | Spaces and metacharacters remain data and invalid options fail safely.         |
-| Script failure        | A failing script fails the blocking job and pipeline even with valid reports.  |
-| Test reports          | GitLab displays expected test failures and annotates covered changed lines.    |
-| Repeated include      | Distinct configured names allow independent component instances.               |
-| Artifacts             | Paths, access, expiry, ordinary artifacts, and reports match the README.       |
+| Scenario      | Required Assertion                                                              |
+| ------------- | ------------------------------------------------------------------------------- |
+| Configuration | The smallest valid include resolves to the intended jobs and settings.          |
+| Execution     | Success and failure produce the documented results and pipeline status.         |
+| Isolation     | Unrelated consumer jobs, variables, and defaults retain their behavior.         |
+| Compatibility | Supported GitLab versions and runners execute the component as documented.      |
+| Security      | Access is limited to declared operations and sensitive data stays private.      |
+| Regression    | Existing supported uses retain their behavior and fixes have reproducing tests. |
+
+### 9.2. Capability Checks
+
+Select rows from the implemented contract. Test external writes against isolated destinations.
+
+| Capability         | Required Assertion                                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Inputs             | Test defaults, overrides, boundaries, missing required values, and invalid combinations.                            |
+| Repeated inclusion | Distinct instances avoid job, cache, output, and destination collisions.                                            |
+| Rules              | Exercise eligible, excluded, overlapping, and unmatched cases for each supported mode.                              |
+| Dependencies       | Verify job order, artifact selection, unavailable services, and optional producers.                                 |
+| Scripts            | Preserve argument boundaries and propagate failures under the declared policy.                                      |
+| Distribution       | A clean consumer resolves the exact tested package without a component checkout.                                    |
+| Outputs            | Verify paths, content, integrity, and absence of stale or partial results.                                          |
+| Artifacts          | Verify publication conditions, access, retention, and downstream retrieval.                                         |
+| External changes   | Confirm the intended destination, permissions, retry behavior, and failure handling.                                |
+| Reports            | Verify ingestion of valid and empty results. Reject missing, malformed, truncated, or incompatible required output. |
+| Report processing  | Conversion or validation failures remain visible even when the producer succeeds.                                   |
+| Report views       | Check supported aggregation, baseline comparisons, failed tests, and diff annotations.                              |
 
 ## 10. Release Readiness
 
-Criteria before publishing to the CI/CD Catalog.
+### 10.1. Versioning and Distribution
 
-1. Project Structure and README
-    > The project has an organized structure and clear description and root `README.md`.
-2. Valid Component Structure
-    > At least one valid component exists under `templates/`.
-3. Component Tests
-    > Applicable static, unit, integration, regression, and GitLab component checks pass on the release commit. Verify report ingestion, retention, and failure behavior on supported GitLab versions and tiers.
-4. Release Job
-    > A release job uses the GitLab `release` keyword after successful tests.
-5. Release Tag
-    > The release tag follows semantic versioning.
-6. Documentation
-    > Catalog descriptions and input documentation are complete.
-7. License and Contribution
-    > License and contribution information are appropriate for distribution.
-8. Breaking Changes
-    > Breaking input, output, or default changes use a major version.
-9. External Dependencies
-    > External component and image dependencies do not use moving references unintentionally.
-10. Reproducibility
-    > Verify the released template resolves the exact image digest or immutable bundle tested without development dependencies.
+1. Verify the release revision against the [testing matrix](#9-testing-matrix) and confirm a clean consumer can resolve it.
+2. Compare public inputs, defaults, job behavior, permissions, outputs, and exit semantics with the previous version. Document migrations and use a major version for breaking changes under semantic versioning.
+3. Verify that pinned dependencies and any distributed images or bundles match the tested artifacts. Check availability with consumer permissions.
+4. Synchronize usage examples, supported versions, release notes, and applicable license and contribution information. Follow the repository's release process. Project components can be consumed by exact tag or SHA without catalog publication.
+
+### 10.2. CI/CD Catalog Publication
+
+For [catalog publication](https://docs.gitlab.com/ci/components/), verify that the project is enabled as a catalog resource and has a description. Check the tagged commit for a root `README.md`, at least one valid component under `templates/`, and complete component and input descriptions.
+
+Test the semantic version tag before publishing. Use a CI job with the `release` keyword or, where supported, publish an existing release through the CI/CD Catalog API. Confirm the intended version appears in the catalog and resolves from a consumer project.
