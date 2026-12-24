@@ -212,7 +212,7 @@ Apply configuration to component-owned jobs:
       mkdir -p "$REPORT_DIR"
   script:
     - | # Run Analysis
-      analysis-tool scan "$CONTEXT_PATH" --report "$RAW_REPORT"
+      analysis-tool scan "$CONTEXT_PATH" --report "$report_dir/raw.json"
 ```
 
 - Job Identity
@@ -251,24 +251,28 @@ Apply configuration to component-owned jobs:
   > Quote dynamic paths and values at the command boundary. Parse arrays as structured data and pass each resulting value as a distinct argument. Do not expand arbitrary inputs with `eval`, unquoted command substitution, or whitespace splitting.
 
 - Command Separation
-  > Separate setup, the primary command, report conversion, and validation. Convert only after a status that promises fresh output. This example assumes exit code 1 indicates findings. Adapt the accepted codes to the tool contract.
+  > Separate setup, the primary command, report conversion, and validation. Convert only after a status that promises fresh output. This example assumes a validated, job-owned output path with an existing parent directory and exit code 1 for findings. Adapt the accepted codes to the tool contract.
 
   ```yaml
   script:
     - |
+      rm -f -- "$CODEQUALITY_REPORT" || exit $?
+      report_dir="$(mktemp -d "$(dirname "$CODEQUALITY_REPORT")/.pending.XXXXXX")" || exit $?
+      trap 'rm -rf "$report_dir"' EXIT
       tool_status=0
-      analysis-tool scan "$CONTEXT_PATH" --report "$RAW_REPORT" || tool_status=$?
+      analysis-tool scan "$CONTEXT_PATH" --report "$report_dir/raw.json" || tool_status=$?
       case "$tool_status" in
         0|1) ;;
         *) exit "$tool_status" ;;
       esac
-      convert-report "$RAW_REPORT" > "$CODEQUALITY_REPORT" || exit $?
-      validate-codequality "$CODEQUALITY_REPORT" || exit $?
+      convert-report "$report_dir/raw.json" > "$report_dir/report.json" || exit $?
+      validate-codequality "$report_dir/report.json" || exit $?
+      mv -- "$report_dir/report.json" "$CODEQUALITY_REPORT" || exit $?
       exit "$tool_status"
   ```
 
 > [!NOTE]
-> The converter or validator failure must remain visible. Do not rely on `after_script` state to preserve `script` variables or status. GitLab starts `after_script` in a separate shell.
+> Use an exact artifact path that excludes temporary files. The converter or validator failure must remain visible. Do not rely on `after_script` state to preserve `script` variables or status. GitLab starts `after_script` in a separate shell.
 
 ### 4.4. Define Rules
 
@@ -284,8 +288,7 @@ Store the schedule input in a job-local variable, insert consumer rules first, a
 
 ### 4.5. Publish Artifacts
 
-Declare ordinary artifacts and typed GitLab reports in the same job. Configure their name, access,
-paths, expiry, and ordinary `when` behavior from documented inputs.
+Declare typed reports in the producing job. Add ordinary artifacts when consumers need downloadable files. Document paths, access, expiry, and upload conditions.
 
 - Access
   > Use the least exposure required; `developer` is the local default for private diagnostic artifacts.
@@ -293,47 +296,29 @@ paths, expiry, and ordinary `when` behavior from documented inputs.
 - Retention
   > Set an explicit, short lifetime for diagnostic artifacts unless retention has a documented requirement.
 
-- Reports
-  > Files declared under `artifacts:reports` are uploaded regardless of `artifacts:when`.
-
-- Empty Results
-  > Emit a valid, format-specific empty report after a successful operation with no results. For Code Quality, that value is `[]`. Never fabricate an empty report for a parser, tool, or conversion failure.
-
 ## 5. GitLab Reports
 
-Use [GitLab testing and quality reports](https://docs.gitlab.com/ci/testing/) when a tool's structured output should appear in merge request or pipeline report views. Publish only reports the component generates, and document each output's format, path, tier, and ingestion behavior.
+Select a [testing and quality report](https://docs.gitlab.com/ci/testing/#testing-and-quality-reports) by the result GitLab should display. Check the target instance version and tier. Individual views can have additional restrictions.
 
-- Report Selection
-  > Select the report key that matches the tool's actual output.
+| Feature             | `artifacts:reports` Key | Expected Output                              | Tier              |
+| ------------------- | ----------------------- | -------------------------------------------- | ----------------- |
+| Accessibility       | `accessibility`         | GitLab Pa11y JSON report                     | All               |
+| Browser Performance | `browser_performance`   | sitespeed.io GitLab plugin JSON              | Premium, Ultimate |
+| Code Coverage       | `coverage_report`       | Cobertura or JaCoCo XML                      | All               |
+| Code Quality        | `codequality`           | GitLab Code Quality JSON                     | All               |
+| License Scanning    | `cyclonedx`             | Compatible CycloneDX JSON SBOM               | Ultimate          |
+| Load Performance    | `load_performance`      | GitLab k6 load performance JSON              | Premium, Ultimate |
+| Metrics             | `metrics`               | Text with one `<name> <value>` pair per line | Premium, Ultimate |
+| Unit Testing        | `junit`                 | JUnit XML                                    | All               |
 
-  > [!NOTE]
-  > GitLab does not convert arbitrary formats into report artifacts.
-
-  | Report              | `artifacts:reports` Key | Format                   | Conventional File          | Tier              | Description                                                                                                       |
-  | ------------------- | ----------------------- | ------------------------ | -------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- |
-  | Accessibility       | `accessibility`         | Pa11y JSON               | `gl-accessibility.json`    | All               | Detect accessibility violations for changed pages.                                                                |
-  | Browser Performance | `browser_performance`   | sitespeed.io JSON        | `browser-performance.json` | Premium, Ultimate | Measure browser performance impact of code changes.                                                               |
-  | Code Coverage       | `coverage_report`       | Cobertura or JaCoCo XML  | `coverage.xml`             | All               | Annotate changed lines in merge request diffs with test coverage.                                                |
-  | Code Quality        | `codequality`           | GitLab Code Quality JSON | `gl-code-quality.json`     | All               | Analyze source code quality with GitLab Code Quality JSON reports.                                                |
-  | License Scanning    | `cyclonedx`             | CycloneDX JSON SBOM      | `gl-cyclonedx.json`        | Ultimate          | Scan and manage dependency licenses.                                                                              |
-  | Load Performance    | `load_performance`      | k6 JSON                  | `load-performance.json`    | Premium, Ultimate | Measure load performance impact of code changes using k6 JSON reports.                                            |
-  | Metrics             | `metrics`               | `<name> <value>`         | `metrics.txt`              | Premium, Ultimate | Collect and display custom metrics of Prometheus or OpenMetrics text format in merge requests and pipeline views. |
-  | Unit Testing        | `junit`                 | JUnit XML                | `junit.xml`                | All               | Report unit test results using JUnit XML format.                                                                  |
-
-- Related Features
-  > `artifacts:expose_as` is only a merge request link to an ordinary artifact; it does not ingest a report. Fail-fast testing is a pipeline execution strategy, not an `artifacts:reports` format. Configure those features separately instead of claiming they produce typed reports.
+- Generation
+  > Prefer native output. Follow [Report Integration](references/component-authoring.md#6-report-integration) for conversion, validation, and format-specific constraints. Publish only fresh, valid results. Never substitute empty output for an error.
 
 - Publication
-  > Declare generated reports under `artifacts:reports`; do not publish a report only as an ordinary `artifacts:paths` entry. Report artifacts are uploaded regardless of the ordinary `artifacts:when` value. Use `when: always` for ordinary attachments needed on failure.
+  > Declare typed reports under `artifacts:reports`. GitLab uploads available report artifacts regardless of `artifacts:when`. Use `artifacts:paths` for downloadable files and `artifacts:expose_as` for a merge request link. Fail-fast execution controls pipeline behavior independently of reporting.
 
-- Failure Semantics
-  > GitLab report ingestion does not replace the producer's exit status. Preserve test or analyzer failures, and fail visibly when a required report is missing, malformed, or cannot be converted. A successful, no-result test or scan must still produce a report valid for its format.
-
-- Merge Request Baseline
-  > GitLab compares source-branch reports with a baseline pipeline from the target branch. Produce the same report on supported branch and merge request paths when baseline comparison is required.
-
-- Multiple Reports
-  > Respect each report type's aggregation rules. A job or pipeline may accept multiple accessibility, coverage, Code Quality, CycloneDX, metrics, or JUnit reports, but browser and load performance reports are not combined.
+- Verification
+  > Preserve test and tool failures. Fail visibly when required reporting fails. Verify ingestion in the intended GitLab view and provide comparable target-branch results when a baseline is required.
 
 ### 5.1. Unit Test Reports
 
@@ -373,31 +358,13 @@ artifacts:
 
 ### 5.2. Code Quality Reports
 
-Use [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) output when a tool's findings should appear in GitLab as maintainability results. Prefer integrating a tool's existing output into its current job over adding a separate scan job. A report is one JSON array.
+Publish the existing analysis job's findings through `artifacts:reports:codequality`. Follow the [Code Quality contract](references/component-authoring.md#67-code-quality-reports) for field mapping, stable fingerprints, and successful scans without findings.
 
-| Field                  | Requirement                                                              | Description                                                 |
-| ---------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------- |
-| `description`          | Human-readable finding text.                                             | The message describing the finding.                         |
-| `check_name`           | Stable rule or check identifier.                                         | The name of the rule or check that produced the finding.    |
-| `fingerprint`          | Stable identifier for the specific finding.                              | A unique identifier for the finding to prevent duplicates.  |
-| `severity`             | `info`, `minor`, `major`, `critical`, or `blocker`.                      | The severity level of the finding.                          |
-| `location.path`        | Repository-relative path without a leading `./`.                         | The file path where the finding was detected.               |
-| `location.lines.begin` | Positive integer source line; the accepted positions form is also valid. | The starting line number of the finding in the source file. |
-
-- Fingerprints
-  > Generate fingerprints from normalized semantic data, such as rule, relative path, message, and stable source identity. Exclude timestamps, pipeline identifiers, absolute workspace paths, and random ordering. GitLab combines reports and displays identical fingerprints as one entry.
-
-- Best Practices
-  > Map source severities explicitly. Normalize paths before serialization. Write UTF-8 JSON without a byte order mark. Validate the complete report instead of checking only that the file exists. Prefer a tool-native GitLab formatter or a validated converter.
-
-- Schema Example
-  > Use [`assets/code-quality-report.json`](assets/code-quality-report.json) as the schema example, and declare that output through `artifacts:reports:codequality`.
-
-  ```yaml
-  artifacts:
-    reports:
-      codequality: gl-code-quality-report.json
-  ```
+```yaml
+artifacts:
+  reports:
+    codequality: gl-code-quality-report.json
+```
 
 ## 6. Documentation
 
@@ -485,7 +452,7 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
 
 6. Integrate Reports
 
-    Prefer native reports. Convert only incompatible output and validate the declared format.
+    Select the report contract, validate fresh output, and declare its publication path. Define how findings, empty results, and operational errors affect the job.
 
 7. Validate
 
@@ -495,8 +462,8 @@ Execute these steps in order. Return to an earlier step when a quality gate expo
     - Validate Locally
       > Use the repository's **Make Tasks** to list, validate, and preview the expanded configuration.
 
-    - Parse YAML and Report JSON
-      > Parse YAML and report JSON before running expensive jobs.
+    - Validate Configuration and Fixtures
+      > Parse YAML and check representative fixtures against each target format before running expensive jobs.
 
 8. Self-Inclusion Coverage
 
@@ -578,26 +545,26 @@ A component change is complete only when every applicable gate passes.
 | Scripts       | Static checks, unit tests, and regression cases pass for the affected logic.       |
 | Distribution  | A clean consumer runs the tested package without a component checkout.             |
 | Failures      | Script errors reach the job and pipeline under the documented failure policy.      |
-| Reports       | GitLab ingests the declared reports and test failures remain visible.              |
+| Reports       | GitLab displays valid results. Invalid reports and producer failures stay visible. |
 | Documentation | README examples, inputs, outputs, prerequisites, and links match the template.     |
 | Validation    | Available parser, linter, local pipeline, and real GitLab checks pass.             |
 
 ## 11. Resources
 
 - [Component Authoring](references/component-authoring.md)
-  > Contains detailed templates, script distribution, README structure, layered tests, and release checks.
+  > Covers script distribution, report integration, README structure, layered tests, and release checks.
 
 - [Component README Template](assets/component-readme-template.md)
   > Provides a generic, copy-ready README structure for a directory-based component.
 
-- [Code Quality Report Schema](assets/code-quality-report.json)
-  > Provides a minimal valid GitLab report for conversion and schema validation.
+- [Code Quality Report Fixture](assets/code-quality-report.json)
+  > Provides a sample finding for Code Quality conversion and validation tests.
 
 ## 12. References
 
 - GitLab [CI/CD Components](https://docs.gitlab.com/ci/components/) documentation.
 - GitLab [CI/CD Inputs](https://docs.gitlab.com/ci/inputs/) documentation.
-- GitLab [Reports](https://docs.gitlab.com/ci/testing/) documentation.
+- GitLab [Report Artifact Types](https://docs.gitlab.com/ci/yaml/artifacts_reports/) reference.
 - GitLab [Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/) documentation.
 - GitLab [Coverage Visualization](https://docs.gitlab.com/ci/testing/code_coverage/coverage_visualization/) documentation.
 - GitLab [CI/CD YAML Syntax](https://docs.gitlab.com/ci/yaml/) reference.

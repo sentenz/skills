@@ -28,9 +28,13 @@ Detailed implementation guidance for reusable GitLab CI/CD components.
   - [5.3. Paths and Secrets](#53-paths-and-secrets)
   - [5.4. Failure Propagation](#54-failure-propagation)
 - [6. Report Integration](#6-report-integration)
-  - [6.1. Code Quality Shape](#61-code-quality-shape)
-  - [6.2. Conversion Rules](#62-conversion-rules)
-  - [6.3. Artifact Lifecycle](#63-artifact-lifecycle)
+  - [6.1. Report Selection](#61-report-selection)
+  - [6.2. Generation and Conversion](#62-generation-and-conversion)
+  - [6.3. Report Validation](#63-report-validation)
+  - [6.4. Artifact Publication and Lifecycle](#64-artifact-publication-and-lifecycle)
+  - [6.5. Failure Propagation](#65-failure-propagation)
+  - [6.6. Format-Specific Guidance](#66-format-specific-guidance)
+  - [6.7. Code Quality Reports](#67-code-quality-reports)
 - [7. README Contract](#7-readme-contract)
   - [7.1. Project Layout](#71-project-layout)
     - [7.1.1. Directory-Based Component](#711-directory-based-component)
@@ -299,7 +303,7 @@ Declare job dependencies explicitly. Use `needs` for job ordering and artifact s
 
 ### 4.3. Scripts
 
-Start with the tool's native flags, output formats, and exit codes. A scanner that already emits valid GitLab JSON needs no converter.
+Start with the tool's native flags, output formats, and exit codes. Skip custom conversion when the native report meets the [target contract](#6-report-integration).
 
 - Inline Commands
   > Keep straightforward setup and sequential CLI calls in the template when job tests cover the behavior. Use `before_script` for deterministic setup and `script` for all operations that determine success.
@@ -412,7 +416,7 @@ Prefer a native tool option when available. For more complex validation, use a P
 ### 5.4. Failure Propagation
 
 - Exit Status
-  > Distinguish documented findings from execution errors. Stop on fatal errors. When findings still produce usable output, save the status, convert and validate the fresh report, then return the saved status. Fail visibly on conversion or validation errors. Identify the failing operation and resource without printing sensitive values.
+  > Check each operation and preserve its status before running another command. Identify the failing operation and resource without printing sensitive values. Follow the [report failure policy](#65-failure-propagation) when output remains usable.
 
 - Cleanup
   > Use `after_script` only for optional work. It runs in a separate shell before artifact upload and its failure cannot turn a successful `script` into a failed job. Preserve report files until upload.
@@ -420,85 +424,96 @@ Prefer a native tool option when available. For more complex validation, use a P
 - Failure Visibility
   > Do not hide a tool failure with an empty report or broad catch.
 
-- No-Finding Scan
-  > A converter may emit `[]` for a successful no-finding scan, but absent required output, malformed JSON, invalid fields, parser errors, and conversion errors must remain visible failures.
-
 ## 6. Report Integration
 
-### 6.1. Code Quality Shape
+### 6.1. Report Selection
 
-GitLab Code Quality accepts one JSON array. Each entry requires these fields.
+Use the [GitLab Reports table](../SKILL.md#5-gitlab-reports) to choose the consumer-facing result. Check the [report type reference](https://docs.gitlab.com/ci/yaml/artifacts_reports/) for the target GitLab version and tier. Record the producer, accepted format, project-relative path, expected GitLab view, and behavior on failure or empty results. Keep unsupported diagnostics as ordinary artifacts.
 
-- `gl-code-quality-report.json`
+### 6.2. Generation and Conversion
 
-  ```json
-  [
-    {
-      "description": "'unused' is assigned a value but never used.",
-      "check_name": "no-unused-vars",
-      "fingerprint": "7815696ecbf1c96e6894b779456d330e",
-      "severity": "minor",
-      "location": {
-        "path": "lib/index.js",
-        "lines": {
-          "begin": 42
-        }
-      }
-    }
-  ]
-  ```
+- Producer
+  > Prefer the tool's native report, then a maintained reporter or converter. Use [custom scripts](#43-scripts) only for remaining compatibility gaps. Keep logs separate from machine-readable data and avoid intermediate files unless needed for validation or diagnostics.
 
-> [!NOTE]
-> Accepted severity values are `info`, `minor`, `major`, `critical`, and `blocker`. The required line can also use `location.positions.begin.line`.
+- Normalization
+  > Preserve source meaning, including test outcomes, measurement units, locations, and classifications. Normalize only as the destination requires. Document mappings, keep identifiers stable, and use deterministic ordering where order has no meaning. Reject missing or ambiguous required values with an actionable diagnostic.
 
-### 6.2. Conversion Rules
+- Data Safety
+  > Follow [Paths and Secrets](#53-paths-and-secrets). Check embedded logs, assertion messages, URLs, and attachments for credentials and private workspace details. Redact sensitive values before publication.
 
-- Description
-  > Preserve useful rule and remediation text without secrets, terminal control characters, or absolute workspace paths.
+### 6.3. Report Validation
 
-- Check Name
-  > Use the scanner's stable rule identifier. Fall back to a documented tool-level identifier only when the source has no rule identity.
+1. **File** — Use a clean, job-specific output location. Confirm that each required path resolves to a fresh, readable file with the expected encoding and permitted size.
+2. **Structure** — Parse the complete document or text stream. Validate against the supported schema version when available. Check required fields, types, and permitted values.
+3. **Meaning** — Check applicable invariants such as consistent test totals, resolvable source locations, or comparable measurement units. Confirm that GitLab supports the producer's format variant.
+4. **Empty results** — Accept only the format's documented representation after a successful operation. Treat absent, truncated, malformed, or incompatible required output as a failure. Never infer success from a zero-byte file.
 
-- Fingerprint
-  > Hash normalized semantic fields. Exclude timestamps, pipeline IDs, line-ending differences, absolute paths, and random ordering.
+### 6.4. Artifact Publication and Lifecycle
 
-- Path
-  > Emit a repository-relative path without `./`. Remove known container workspace prefixes.
+Publish validated files from the producing job. Keep incomplete output outside the declared paths and globs. For example, a test job can publish XML for GitLab and retain the same files for download on failure.
 
-- Line
-  > Require a positive integer. Do not silently invent a line when the tool reports no meaningful source location.
+```yaml
+artifacts:
+  name: "tests-$CI_JOB_ID"
+  access: developer
+  expire_in: 1 week
+  when: always
+  paths:
+    - reports/junit/*.xml
+  reports:
+    junit: reports/junit/*.xml
+```
 
-- Severity
-  > Map every scanner severity explicitly. Fail when an unknown value cannot be classified safely.
+- Collection
+  > Adding the same files to `paths` stores a second copy. Omit it unless needed. Here `when: always` controls the ordinary archive. Report upload is independent of that setting. Keep files until collection finishes and retain baselines long enough for comparison.
 
-### 6.3. Artifact Lifecycle
+- Aggregation
+  > Distinguish file selection within a job from combining results across jobs. Use lists or patterns only for keys that support them. Do not rely on a parent pipeline combining child report artifacts. Verify the resulting view separately from upload success.
 
-Generate `[]` after a successful scan with no findings. Write the file as UTF-8 JSON without a byte order mark.
+### 6.5. Failure Propagation
 
-- Validation
-  > Validate the report structure and content.
+Apply [Failure Propagation](#54-failure-propagation) to each producer's documented statuses.
 
-  1. The root is an array.
-  2. Every entry is an object.
-  3. Required fields and primitive types are present.
-  4. Every severity is allowed.
-  5. Every path is relative.
-  6. Every line is a positive integer.
+- Findings and Failed Tests
+  > When a non-zero status still promises usable output, save it and process the report in `script`. Return the saved status after successful processing. Apply the component's documented policy for findings, failed tests, and policy violations.
 
-- Artifacts
-  > Declare the completed report.
+- Operational Errors
+  > Stop on execution errors that invalidate output. If required conversion or validation fails, report the failed step and original status, return a failure, and withhold invalid output. Check that allowed finding codes cannot mask processing errors. Keep required work out of `after_script`.
 
-  ```yaml
-    artifacts:
-      reports:
-        codequality: gl-code-quality-report.json
-  ```
+### 6.6. Format-Specific Guidance
 
-> [!NOTE]
->
-> - The `artifacts` section ensures that the code quality report is uploaded and available for review.
-> - Report artifacts are uploaded regardless of the ordinary `artifacts:when` condition.
-> - The [`Code Quality Report`](../assets/code-quality-report.json) provides a schema check fixture.
+- [Unit Testing](https://docs.gitlab.com/ci/testing/unit_test_reports/)
+  > Use [JUnit XML paths and limits](../SKILL.md#51-unit-test-reports). For split suites, `junit: [reports/unit.xml, reports/integration.xml]` collects both files. Check failed cases in the pipeline Tests tab and compare results against the target branch.
+
+- [Code Coverage](https://docs.gitlab.com/ci/testing/code_coverage/coverage_visualization/)
+  > Match `coverage_format` to `cobertura` or `jacoco`. A wildcard `path` merges matching reports. Verify paths against changed files for diff annotations. Keep each Cobertura file within 10 MiB and 100 `<source>` nodes. Use the separate `coverage` keyword for a percentage.
+
+- [Accessibility](https://docs.gitlab.com/ci/testing/accessibility_testing/)
+  > Use the GitLab Pa11y integration's JSON output for the configured pages. The merge request can display results from multiple accessibility reports.
+
+- [Browser Performance](https://docs.gitlab.com/ci/testing/browser_performance_testing/) and [Load Performance](https://docs.gitlab.com/ci/testing/load_performance_testing/)
+  > Publish the sitespeed.io GitLab plugin report for browser measurements and the GitLab k6 summary for server load. Each merge request widget expects a single report of its type. Raw event streams are unsuitable.
+
+- [Metrics](https://docs.gitlab.com/ci/testing/metrics_reports/)
+  > Emit one sample per line, such as `build_seconds 12.5`, using compatible OpenMetrics text. Keep names and units consistent across branches. GitLab can display multiple reports and treats all metrics as new when the baseline has none.
+
+- [License Scanning](https://docs.gitlab.com/user/compliance/license_scanning_of_cyclonedx_files/)
+  > Supply CycloneDX SBOMs for supported ecosystems using GitLab's property taxonomy. Select files by name, list, pattern, or a combination of names and patterns. Directories are unsupported. Verify detected licenses on the target instance, including SPDX license expressions when used (GitLab 19.3 or later).
+
+### 6.7. Code Quality Reports
+
+Use the [GitLab Code Quality format](https://docs.gitlab.com/ci/testing/code_quality/) directly. Avoid the deprecated CodeClimate-based CI/CD template. Write one UTF-8 JSON array without a byte order mark. A successful scan without findings produces `[]`.
+
+| Field                  | Mapping and Validation                                                                                                                                                        |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`          | Preserve useful finding and remediation text. Strip terminal control characters.                                                                                              |
+| `check_name`           | Use a stable rule ID. Document a tool-level fallback only when no rule ID exists.                                                                                             |
+| `fingerprint`          | Hash normalized rule, relative path, message, and stable source identity. Exclude timestamps, pipeline IDs, workspace prefixes, line-ending differences, and random ordering. |
+| `severity`             | Map explicitly to `info`, `minor`, `major`, `critical`, or `blocker`. Reject unclassifiable values.                                                                           |
+| `location.path`        | Remove known workspace prefixes and emit a repository-relative path without leading `./`.                                                                                     |
+| `location.lines.begin` | Require an actual positive integer line. GitLab also accepts `location.positions.begin.line`. Never invent a location.                                                        |
+
+Require each entry to be an object with string values for the description, rule ID, fingerprint, severity, and path. Validate every finding against the field contract. Use the [Code Quality fixture](../assets/code-quality-report.json) as a representative example. GitLab displays identical fingerprints from multiple reports as one finding. Test both duplicate suppression and preservation of distinct findings.
 
 ## 7. README Contract
 
@@ -603,7 +618,7 @@ Define the component and underlying tool in neutral technical language. Link to 
   > Add one complete `include:component` example per meaningful consumer scenario, such as filesystem, image, repository, configuration, SBOM, custom output, filtering, or caching. Keep snippets minimal, executable, and limited to declared inputs with real expected value shapes.
 
 - Report Paths
-  > When an example writes a file, show the matching `artifacts_paths` entry. Do not imply that an output is published merely because the scanner writes it into the workspace.
+  > Show the typed report declaration or ordinary artifact path appropriate to the example. Do not imply that an output is published merely because the scanner writes it into the workspace.
 
 - Repeated Inclusion
   > Explain that independent modes or policies should be included repeatedly with distinct `job` inputs. Document the upstream `needs` and `dependencies` relationship when one scenario consumes another scenario's report or generated target.
@@ -630,13 +645,13 @@ Synchronize each README input row with `spec:inputs` in the component specificat
 
 Document each output produced by the component, including its name, access method, paths, expiry, and conditions under which it is generated.
 
-| Output     | Access Method | Paths              | Expiry   | Conditions   | Description                                  |
-| ---------- | ------------- | ------------------ | -------- | ------------ | -------------------------------------------- |
-| `artifact` | `job`         | `path/to/artifact` | `1 week` | `on_success` | The main build artifact produced by the job. |
-| `report`   | `job`         | `path/to/report`   | `1 week` | `on_success` | The test report generated by the job.        |
+| Output     | Access Method             | Paths              | Expiry   | Conditions     | Description                                  |
+| ---------- | ------------------------- | ------------------ | -------- | -------------- | -------------------------------------------- |
+| `artifact` | `job`                     | `path/to/artifact` | `1 week` | `on_success`   | The main build artifact produced by the job. |
+| `report`   | `artifacts:reports:junit` | `reports/unit.xml` | `1 week` | When generated | Test results, including failed cases.        |
 
 - Conditions
-  > Describe the conditions under which outputs are generated, including success, failure, or manual triggers. Include typical `when` values such as `on_success`, `on_failure`, and `always`.
+  > Describe the conditions under which outputs are generated, including success, failure, or manual triggers. Distinguish ordinary artifact `when` settings from typed report collection.
 
 ### 7.4. Prerequisites
 
@@ -731,7 +746,7 @@ Use deterministic fixtures and temporary directories. Isolate environment variab
 
 ### 8.3. Integration Testing
 
-Run the template commands with the declared production interpreter, packaged scripts, and real tools in a clean workspace. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, report contents, and exit codes across representative inputs, modes, and failures. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
+Run the template commands with the declared production interpreter, packaged scripts, and real tools in a clean workspace. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, and exit codes. Apply [Report Validation](#63-report-validation) to the generated files, including repeated runs in the same workspace. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
 
 ### 8.4. Component Testing
 
@@ -739,7 +754,7 @@ Self-include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [tes
 
 ### 8.5. Regression Testing
 
-For each defect, add a reproducer at the lowest layer that exposes it. Retain representative input and expected output fixtures for conversion, normalization, and validation. Compare repeated runs for deterministic output and stable fingerprints. Protect existing inputs, defaults, report formats, and exit semantics.
+For each defect, add a reproducer at the lowest layer that exposes it. Retain representative input and expected output fixtures for conversion, normalization, and validation. Compare repeated runs for deterministic output and stable identifiers where applicable. Protect existing inputs, defaults, report formats, and exit semantics.
 
 ### 8.6. Test Reports and Coverage
 
@@ -759,10 +774,13 @@ Apply the scenarios supported by the component contract.
 | Scheduling `never`    | The component skips scheduled pipelines.                                       |
 | Scheduling `only`     | The component runs only in scheduled pipelines.                                |
 | Scheduling `always`   | The component retains scheduled and non-scheduled behavior.                    |
-| Successful clean scan | The job succeeds and report artifacts contain no findings.                     |
-| Findings              | Expected findings use the valid report schema and trigger documented behavior. |
-| Tool failure          | The job fails and does not present an empty report as a successful result.     |
-| Conversion failure    | Invalid or missing tool output fails visibly.                                  |
+| Valid report          | GitLab displays the expected cases, findings, measurements, or licenses.       |
+| Empty result          | A successful empty run follows the selected format's contract.                 |
+| Tool failure          | The original error remains visible and no stale report is published.           |
+| Invalid output        | Missing, truncated, malformed, or incompatible required reports fail the job.  |
+| Processing failure    | Conversion or validation errors fail visibly without publishing partial data.  |
+| Multiple reports      | Supported files combine as documented or remain separate where required.       |
+| Baseline              | A known change appears against a comparable target-branch report.              |
 | Package availability  | A clean consumer resolves the tested scripts and dependencies.                 |
 | Argument boundaries   | Spaces and metacharacters remain data and invalid options fail safely.         |
 | Script failure        | A failing script fails the blocking job and pipeline even with valid reports.  |
@@ -779,7 +797,7 @@ Criteria before publishing to the CI/CD Catalog.
 2. Valid Component Structure
     > At least one valid component exists under `templates/`.
 3. Component Tests
-    > Applicable static, unit, integration, regression, and GitLab component checks pass on the release commit.
+    > Applicable static, unit, integration, regression, and GitLab component checks pass on the release commit. Verify report ingestion, retention, and failure behavior on supported GitLab versions and tiers.
 4. Release Job
     > A release job uses the GitLab `release` keyword after successful tests.
 5. Release Tag
