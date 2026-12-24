@@ -35,6 +35,10 @@ Detailed implementation guidance for reusable GitLab CI/CD components.
   - [6.5. Failure Propagation](#65-failure-propagation)
   - [6.6. Format-Specific Guidance](#66-format-specific-guidance)
   - [6.7. Code Quality Reports](#67-code-quality-reports)
+  - [6.8. Execution Patterns](#68-execution-patterns)
+    - [6.8.1. Supplementary Processing](#681-supplementary-processing)
+    - [6.8.2. Mandatory Processing](#682-mandatory-processing)
+    - [6.8.3. Independent Jobs](#683-independent-jobs)
 - [7. README Contract](#7-readme-contract)
   - [7.1. Project Layout](#71-project-layout)
     - [7.1.1. Directory-Based Component](#711-directory-based-component)
@@ -286,7 +290,7 @@ needs:
 Start with the tool's native flags, output formats, and exit codes. Skip custom conversion when the native report meets the [target contract](#6-report-integration).
 
 - Inline Commands
-  > Keep straightforward setup and sequential CLI calls in the template when job tests cover the behavior. Use `before_script` for deterministic setup and `script` for all operations that determine success.
+  > Keep straightforward setup and sequential CLI calls in the template when job tests cover the behavior. Choose [execution phases](../SKILL.md#421-execution-phases) according to the documented status policy.
 
 - Shell
   > Use Shell to initialize the environment, prepare directories, invoke tools, and coordinate their statuses. For a reusable sequence, let `run.sh` validate arguments and call functions. Keep reusable functions in a sourceable file when sourcing the entry point would execute the job.
@@ -399,14 +403,20 @@ Prefer a native tool option when available. For more complex validation, use a P
 
 ### 5.4. Failure Propagation
 
-- Exit Status
-  > Check each operation and preserve its status before running another command. Identify the failing operation and resource without printing sensitive values. Follow the [report failure policy](#65-failure-propagation) when output remains usable.
+- Setup and Execution
+  > GitLab runs `before_script` and `script` together in one shell. Check prerequisites before starting the producer. Capture its status immediately. Name the failing step and resource in diagnostics without exposing sensitive data.
+
+- Shell Boundaries
+  > [Job execution](https://docs.gitlab.com/ci/jobs/job_execution/) starts `after_script` in a new shell with the working directory reset. Reestablish paths from `$CI_PROJECT_DIR`. Do not rely on prior exports, functions, aliases, directory changes, or installations outside the workspace. Persist only necessary state as data in job-owned files. Never source a status file.
+
+- Error Policy
+  > By default, a failing or timed-out [after_script](https://docs.gitlab.com/ci/yaml/#after_script) leaves a successful job successful. Check [runner configuration](https://docs.gitlab.com/ci/runners/configure_runners/) for `AFTER_SCRIPT_IGNORE_ERRORS=false`, which can make errors blocking. Verify the effective policy before relying on supplementary processing.
+
+- Interruption
+  > Expect `after_script` on normal completion and `script_failure`. Other failures can bypass it. Cancellation during setup or execution can trigger it on supported versions. Check `CI_JOB_STATUS` for cancellation and require a completed handoff before processing. A job timeout normally skips this phase. Budget `RUNNER_SCRIPT_TIMEOUT` and `RUNNER_AFTER_SCRIPT_TIMEOUT` within the job timeout, leaving time for uploads.
 
 - Cleanup
-  > Use `after_script` only for optional work. It runs in a separate shell before artifact upload and its failure cannot turn a successful `script` into a failed job. Preserve report files until upload.
-
-- Failure Visibility
-  > Do not hide a tool failure with an empty report or broad catch.
+  > Diagnose cleanup failures separately. Remove only owned scratch files and retain validated outputs until collection. If cleanup must affect success, check it in the main execution path or a dedicated job. Provide independent recovery for resources that can outlive an interrupted job.
 
 ## 6. Report Integration
 
@@ -456,13 +466,17 @@ artifacts:
 
 ### 6.5. Failure Propagation
 
-Apply [Failure Propagation](#54-failure-propagation) to each producer's documented statuses.
+Classify results using the producer's contract before choosing an [execution pattern](#68-execution-patterns).
 
-- Findings and Failed Tests
-  > When a non-zero status still promises usable output, save it and process the report in `script`. Return the saved status after successful processing. Apply the component's documented policy for findings, failed tests, and policy violations.
+| Outcome                                      | Response                                                                                                                    |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Operational failure                          | Preserve the failure. Reject partial data even if a file exists.                                                            |
+| Findings, policy violations, or failed tests | Process complete results only for documented statuses. Preserve the producer status and apply the declared blocking policy. |
+| Conversion failure                           | Identify the rejected input or failed converter. Withhold partial output.                                                   |
+| Validation failure                           | Identify the violated constraint. Keep invalid files outside artifact paths.                                                |
+| Cleanup failure                              | Diagnose the affected resource and apply the [cleanup policy](#54-failure-propagation).                                     |
 
-- Operational Errors
-  > Stop on execution errors that invalidate output. If required conversion or validation fails, report the failed step and original status, return a failure, and withhold invalid output. Check that allowed finding codes cannot mask processing errors. Keep required work out of `after_script`.
+When both production and required processing fail, record both outcomes. Use a distinct blocking status for processing failures so allowed finding codes cannot mask them. Supplementary failures require visible diagnostics even when the primary result stands. Never fabricate empty reports or suppress errors with a blanket success exit.
 
 ### 6.6. Format-Specific Guidance
 
@@ -518,6 +532,118 @@ Use the [GitLab Code Quality format](https://docs.gitlab.com/ci/testing/code_qua
 | `location.lines.begin` | Require an actual positive integer line. GitLab also accepts `location.positions.begin.line`. Never invent a location.                                                        |
 
 Require each entry to be an object with string values for the description, rule ID, fingerprint, severity, and path. Validate every finding against the field contract. Use the [Code Quality fixture](../assets/code-quality-report.json) as a representative example. GitLab displays identical fingerprints from multiple reports as one finding. Test both duplicate suppression and preservation of distinct findings.
+
+### 6.8. Execution Patterns
+
+Prefer native output. These alternative job examples assume a POSIX shell and a scanner that writes complete JSON on success (0) or findings (1). Other codes indicate execution errors. The scanner writes diagnostics to standard error. Adapt the codes and paths to the actual tool. Reserve the `quality-*` files below for one instance in a clean checkout. Exclude them from caches, unrelated downloads, and broad artifact globs.
+
+The examples share one illustrative `publish-quality` executable to show the publication boundary. Use existing tools where available and [package extracted logic](#45-script-distribution) with the processing runtime. Use a converter that rejects malformed or incomplete input. The validator checks the [Code Quality contract](#67-code-quality-reports).
+
+```sh
+#!/bin/sh
+[ -s quality-raw.json ] || { echo "Missing or empty scanner output" >&2; exit 2; }
+convert-report quality-raw.json > quality-pending.json ||
+  { echo "Scanner report conversion failed" >&2; exit 2; }
+validate-codequality quality-pending.json ||
+  { echo "Code Quality validation failed" >&2; exit 3; }
+mv quality-pending.json quality-final.json ||
+  { echo "Cannot publish validated report" >&2; exit 4; }
+```
+
+Keep the staging file on the same filesystem as the final path. Only the final name is collected as a typed report. GitLab can collect it even when the primary command fails. Verify ingestion separately.
+
+#### 6.8.1. Supplementary Processing
+
+Use this pattern when the scanner determines success and the report adds context. The scanner records its exact result only after returning. A failed handoff is diagnosed without replacing the scanner status.
+
+```yaml
+quality-scan:
+  before_script:
+    - rm -f quality-status quality-raw.json quality-pending.json quality-final.json
+    - command -v analysis-tool || { echo "Missing analysis-tool" >&2; exit 2; }
+  script:
+    - |
+      status=0
+      analysis-tool scan > quality-raw.json || status=$?
+      printf '%s %s\n' "$CI_JOB_ID" "$status" > quality-status ||
+        echo "Cannot record scanner result for job $CI_JOB_ID" >&2
+      exit "$status"
+  after_script:
+    - |
+      cd "$CI_PROJECT_DIR" || exit 2
+      if [ "$CI_JOB_STATUS" = canceled ]; then
+        echo "Canceled job: skipping conversion" >&2
+      elif ! read -r job status < quality-status || [ "$job" != "$CI_JOB_ID" ]; then
+        echo "Missing or stale scanner status for job $CI_JOB_ID" >&2
+      else
+        case "$status" in
+          0|1) publish-quality ;;
+          *) echo "No usable report for scanner status $status" >&2 ;;
+        esac
+      fi
+  artifacts:
+    reports:
+      codequality: quality-final.json
+```
+
+`CI_JOB_STATUS` alone cannot distinguish findings from a tool error. The job ID rejects a stale handoff. Do not rely on a job token remaining valid after cancellation. Under the [default runner policy](#54-failure-propagation), a failed converter or validator leaves the scanner result intact. If the runner makes such failures blocking, verify the policy or isolate processing in another job.
+
+#### 6.8.2. Mandatory Processing
+
+Use one job when a valid report is a required output. A processing error takes precedence over findings in this example. Log both statuses and ensure processing codes remain blocking.
+
+```yaml
+quality-check:
+  before_script:
+    - rm -f quality-raw.json quality-pending.json quality-final.json
+  script:
+    - |
+      status=0
+      analysis-tool scan > quality-raw.json || status=$?
+      case "$status" in
+        0|1) ;;
+        *) echo "Scanner failed with status $status" >&2; exit "$status" ;;
+      esac
+      publish-quality || {
+        processing=$?
+        echo "Scanner status $status, reporting status $processing" >&2
+        exit "$processing"
+      }
+      exit "$status"
+  artifacts:
+    reports:
+      codequality: quality-final.json
+```
+
+#### 6.8.3. Independent Jobs
+
+Split the work for separate statuses, retries, environments, or resource limits. This example processes successful scans only. The producer transfers raw output as a short-lived ordinary artifact. The consumer owns the typed report and can be retried while the input remains available.
+
+```yaml
+quality-produce:
+  before_script:
+    - rm -f quality-raw.json
+  script:
+    - analysis-tool scan > quality-raw.json
+  artifacts:
+    expire_in: 1 hour
+    paths:
+      - quality-raw.json
+
+quality-process:
+  needs:
+    - job: quality-produce
+      artifacts: true
+  before_script:
+    - rm -f quality-pending.json quality-final.json
+  script:
+    - publish-quality
+  artifacts:
+    reports:
+      codequality: quality-final.json
+```
+
+Use a clean receiving workspace because GitLab restores artifacts before `before_script`. Restrict access to raw data and review it for secrets before transfer. Processing blocks the pipeline by default. Set `allow_failure: true` only on the processing job when its failure is advisory. If non-zero findings must yield a report, prefer a same-job pattern. Uploading ordinary artifacts with `when: always` alone does not ensure a downstream job runs after failure.
 
 ## 7. README Contract
 
@@ -739,11 +865,11 @@ Use deterministic fixtures and temporary directories. Isolate environment variab
 
 ### 8.3. Integration Testing
 
-Exercise applicable job commands, scripts, services, and tools in a clean workspace using the supported runtime. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, and exit codes. Apply [Report Validation](#63-report-validation) to the generated files, including repeated runs in the same workspace. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
+Exercise applicable job commands, scripts, services, and tools in a clean workspace using the supported runtime. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, and exit codes. Apply [Report Validation](#63-report-validation) to the generated files, including repeated runs in the same workspace. Run setup and execution together, then launch a fresh shell for supplementary work with only job variables and workspace files. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
 
 ### 8.4. Component Testing
 
-Self-include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [testing matrix](#9-testing-matrix) in GitLab. Also use a representative consumer project on supported runners to detect accidental reliance on the component checkout. Verify pipeline status and any required authentication, artifact upload, or report ingestion. Exercise blocking failures in an isolated pipeline using the supported failure policy and verify non-blocking behavior separately where supported.
+Self-include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [testing matrix](#9-testing-matrix) in GitLab. Also use a representative consumer project on supported runners to detect accidental reliance on the component checkout. On supported GitLab and Runner versions, verify pipeline status, runner error settings, cancellation, timeout, authentication, artifact collection, and ingestion as applicable. Exercise blocking failures in an isolated pipeline using the supported failure policy and verify non-blocking behavior separately where supported.
 
 ### 8.5. Regression Testing
 
@@ -753,7 +879,7 @@ For each defect, add a reproducer at the lowest layer that exposes it. Retain re
 
 Prefer native JUnit XML or a maintained reporter. For Python, `pytest --junitxml=junit.xml` can be combined with `--cov=scripts --cov-report=xml:coverage.xml` using [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/reporting.html) when running from the example component directory. Alternatively, use [coverage.py](https://coverage.readthedocs.io/en/latest/commands/cmd_xml.html) to export Cobertura XML.
 
-Publish supported JUnit and meaningful coverage outputs with [GitLab report declarations](../SKILL.md#51-unit-test-reports) using paths relative to the project root. If reporting runs separately, save the test status first. Return it on test failure and fail the job if tests pass but required reporting fails. Use uncovered branches to guide new cases.
+Publish supported JUnit and meaningful coverage outputs with [GitLab report declarations](../SKILL.md#51-unit-test-reports) using paths relative to the project root. Preserve the test result and apply the [report failure policy](#65-failure-propagation) independently. Use uncovered branches to guide new cases.
 
 ## 9. Testing Matrix
 
@@ -772,20 +898,24 @@ Publish supported JUnit and meaningful coverage outputs with [GitLab report decl
 
 Select rows from the implemented contract. Test external writes against isolated destinations.
 
-| Capability         | Required Assertion                                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| Inputs             | Test defaults, overrides, boundaries, missing required values, and invalid combinations.                            |
-| Repeated inclusion | Distinct instances avoid job, cache, output, and destination collisions.                                            |
-| Rules              | Exercise eligible, excluded, overlapping, and unmatched cases for each supported mode.                              |
-| Dependencies       | Verify job order, artifact selection, unavailable services, and optional producers.                                 |
-| Scripts            | Preserve argument boundaries and propagate failures under the declared policy.                                      |
-| Distribution       | A clean consumer resolves the exact tested package without a component checkout.                                    |
-| Outputs            | Verify paths, content, integrity, and absence of stale or partial results.                                          |
-| Artifacts          | Verify publication conditions, access, retention, and downstream retrieval.                                         |
-| External changes   | Confirm the intended destination, permissions, retry behavior, and failure handling.                                |
-| Reports            | Verify ingestion of valid and empty results. Reject missing, malformed, truncated, or incompatible required output. |
-| Report processing  | Conversion or validation failures remain visible even when the producer succeeds.                                   |
-| Report views       | Check supported aggregation, baseline comparisons, failed tests, and diff annotations.                              |
+| Capability         | Required Assertion                                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Inputs             | Test defaults, overrides, boundaries, missing required values, and invalid combinations.                               |
+| Repeated inclusion | Distinct instances avoid job, cache, output, and destination collisions.                                               |
+| Rules              | Exercise eligible, excluded, overlapping, and unmatched cases for each supported mode.                                 |
+| Dependencies       | Verify job order, artifact selection, unavailable services, and optional producers.                                    |
+| Scripts            | Preserve argument boundaries and propagate failures under the declared policy.                                         |
+| Distribution       | A clean consumer resolves the exact tested package without a component checkout.                                       |
+| Outputs            | Verify paths, content, integrity, and absence of stale or partial results.                                             |
+| Artifacts          | Verify publication conditions, access, retention, and downstream retrieval.                                            |
+| External changes   | Confirm the intended destination, permissions, retry behavior, and failure handling.                                   |
+| Reports            | Verify ingestion of valid and empty results. Reject missing, malformed, truncated, or incompatible required output.    |
+| Producer status    | Exercise success, findings, failed tests, and operational errors. Check the original status and report eligibility.    |
+| Phase handoff      | Reject missing, stale, malformed, or incomplete state after setup failure, cancellation, or interruption.              |
+| Processing         | Fail conversion and validation separately. Check diagnostics, blocking policy, and absence of invalid typed artifacts. |
+| Collection         | Verify collection after a failed test or findings. Cleanup preserves valid files and reports its own errors.           |
+| Independent jobs   | Check producer failure, missing transfers, retries, and blocking versus advisory processing failures.                  |
+| Report views       | Check supported aggregation, baseline comparisons, failed tests, and diff annotations.                                 |
 
 ## 10. Release Readiness
 

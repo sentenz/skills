@@ -21,6 +21,7 @@ Instructions for AI coding agents that create, modify, review, test, and documen
 - [4. Job Design](#4-job-design)
   - [4.1. Isolate Configuration](#41-isolate-configuration)
   - [4.2. Scripts](#42-scripts)
+    - [4.2.1. Execution Phases](#421-execution-phases)
   - [4.3. Handle Commands and Data Safely](#43-handle-commands-and-data-safely)
   - [4.4. Define Rules](#44-define-rules)
   - [4.5. Outputs and Artifacts](#45-outputs-and-artifacts)
@@ -79,7 +80,7 @@ Instructions for AI coding agents that create, modify, review, test, and documen
   > Keep pipeline configuration declarative. Prefer native tool capabilities, isolate orchestration from program logic, and supply execution-specific settings at the job boundary.
 
 - Preserve Failures
-  > A tool, parser, converter, or missing required resource must fail visibly. Do not use broad `|| true`, empty exception handlers, or success-shaped empty reports to hide failures.
+  > Diagnose every failure. Propagate failures that the component contract makes blocking. Do not use broad `|| true`, empty exception handlers, or success-shaped empty reports to hide failures.
 
 - Synchronize the Contract
   > Treat the template, root README, per-component documentation, and self-inclusion tests as one public contract. Update all affected surfaces together.
@@ -219,10 +220,25 @@ Treat inputs as a public application programming interface. Expose observable be
   > Prefer Shell for environment setup, filesystem operations, and CLI orchestration. Prefer Python for structured data, report conversion, validation, complex control flow, and reusable logic. Weigh semantic complexity, portability, runtime availability, maintainability, and testability. Avoid line-count thresholds and require an operational benefit for another interpreter.
 
 - Implementation
-  > Keep simple sequential commands inline when easy to verify. Extract substantial or reusable logic, or logic that benefits from isolated tests, into independently executable scripts. Define inputs, outputs, dependencies, and exit statuses. Keep required conversion and validation in `script`. Reserve `after_script` for optional cleanup.
+  > Keep simple sequential commands inline when easy to verify. Extract substantial or reusable logic, or logic that benefits from isolated tests, into independently executable scripts. Define inputs, outputs, dependencies, and exit statuses.
 
 - Runtime
   > Declare interpreter versions, Shell dialects, and runtime dependencies. Prefer preinstalled, pinned tools and the Python standard library. Pin any packages installed at job runtime. Deliver the tested implementation in a versioned image or by immutable reference. Keep test and development tools outside the runtime unless required for the job.
+
+#### 4.2.1. Execution Phases
+
+Separate responsibilities by purpose. Choose execution boundaries by the effect each failure must have on the job and pipeline.
+
+- `before_script`
+  > Prepare the environment, resolve dependencies, initialize resources, and validate prerequisites. Stop on setup failures that prevent safe execution.
+
+- `script`
+  > Run the primary operation. Include mandatory processing when its failure must affect this job. Preserve the tool's status when processing succeeds.
+
+- `after_script`
+  > Prefer this phase for independent diagnostics, normalization, supplementary report conversion or validation, and cleanup when the primary result is authoritative. It runs in a fresh shell before artifact upload. By default, its failure leaves a successful job successful. Persist state in job-owned files and verify runner error settings.
+
+Use a separate job when processing needs an independent status, retry policy, runtime, or resource allocation. See [Execution Patterns](references/component-authoring.md#68-execution-patterns) for the trade-offs.
 
 ### 4.3. Handle Commands and Data Safely
 
@@ -239,29 +255,8 @@ Treat inputs as a public application programming interface. Expose observable be
 - Command Safety
   > Quote dynamic paths and values at the command boundary. Parse arrays as structured data and pass each resulting value as a distinct argument. Do not expand arbitrary inputs with `eval`, unquoted command substitution, or whitespace splitting.
 
-- Command Separation
-  > Separate setup, execution, and required post-processing. For report producers, convert only after a status that promises fresh output. This example assumes a validated, job-owned output path with an existing parent directory and exit code 1 for findings. Adapt the accepted codes to the tool contract.
-
-  ```yaml
-  script:
-    - |
-      rm -f -- "$CODEQUALITY_REPORT" || exit $?
-      report_dir="$(mktemp -d "$(dirname "$CODEQUALITY_REPORT")/.pending.XXXXXX")" || exit $?
-      trap 'rm -rf "$report_dir"' EXIT
-      tool_status=0
-      analysis-tool scan "$CONTEXT_PATH" --report "$report_dir/raw.json" || tool_status=$?
-      case "$tool_status" in
-        0|1) ;;
-        *) exit "$tool_status" ;;
-      esac
-      convert-report "$report_dir/raw.json" > "$report_dir/report.json" || exit $?
-      validate-codequality "$report_dir/report.json" || exit $?
-      mv -- "$report_dir/report.json" "$CODEQUALITY_REPORT" || exit $?
-      exit "$tool_status"
-  ```
-
-> [!NOTE]
-> Use an exact artifact path that excludes temporary files. The converter or validator failure must remain visible. Do not rely on `after_script` state to preserve `script` variables or status. GitLab starts `after_script` in a separate shell.
+- State and Integrity
+  > Clear stale outputs before execution. Process only complete results from documented producer outcomes. Stage and validate output before publishing to an exact artifact path. Preserve validated files through collection. Follow [Failure Propagation](references/component-authoring.md#54-failure-propagation) for interruption and shell boundaries.
 
 ### 4.4. Define Rules
 
@@ -321,7 +316,7 @@ artifacts:
 ```
 
 - Required Output
-  > Generate fresh JUnit XML before the test command exits. The report records failures for GitLab, but the test command's non-zero exit status is still what fails the CI/CD job.
+  > Generate fresh JUnit XML before collection. Preserve the test command's non-zero status independently of report generation and ingestion.
 
 - Coverage
   > Publish meaningful Cobertura XML through `artifacts:reports:coverage_report`. Configure `coverage` separately for a percentage in GitLab. Use coverage to identify untested behavior and apply thresholds only under repository policy.
@@ -430,7 +425,7 @@ Apply the relevant steps in order. Return to an earlier step when a quality gate
 
 6. Define Outputs
 
-    Verify the expected outcome and failure semantics. For published outputs, validate content, delivery, access, and retention.
+    Verify the expected outcome and failure semantics. For published outputs, document required and supplementary processing, then validate content, delivery, access, and retention.
 
 7. Validate
 
@@ -521,7 +516,8 @@ A component change is complete only when every applicable gate passes.
 | Distribution  | A clean consumer runs the tested package without a component checkout.             |
 | Failures      | Script errors reach the job and pipeline under the documented failure policy.      |
 | Outputs       | Consumers receive complete results through the declared channels.                  |
-| Reports       | GitLab displays valid results. Invalid reports and producer failures stay visible. |
+| Phases        | Setup, execution, processing, and cleanup honor the documented failure policy.     |
+| Reports       | Only fresh, validated reports reach collection. Processing errors are visible.     |
 | Documentation | README examples, inputs, outputs, prerequisites, and links match the template.     |
 | Validation    | Applicable checks pass. Record unverified behavior and environment limitations.    |
 
@@ -545,5 +541,6 @@ Use [Release Readiness](references/component-authoring.md#10-release-readiness) 
 - GitLab [Report Artifact Types](https://docs.gitlab.com/ci/yaml/artifacts_reports/) reference.
 - GitLab [Unit Test Reports](https://docs.gitlab.com/ci/testing/unit_test_reports/) documentation.
 - GitLab [Coverage Visualization](https://docs.gitlab.com/ci/testing/code_coverage/coverage_visualization/) documentation.
+- GitLab [Job Execution](https://docs.gitlab.com/ci/jobs/job_execution/) documentation.
 - GitLab [CI/CD YAML Syntax](https://docs.gitlab.com/ci/yaml/) reference.
 - Agent Skills [Specification](https://agentskills.io/specification) specification.

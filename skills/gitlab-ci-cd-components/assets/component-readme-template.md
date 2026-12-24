@@ -87,6 +87,7 @@ $CI_SERVER_FQDN/<project-path>/<component-name>@<version>
 | `<report>`  | `artifacts:reports:<key>` | `<report-path>`      | `<expiry>`      | When generated, including on failure |
 | `<package>` | Package registry          | `<name-and-version>` | Registry policy | After successful publication         |
 
+<!-- Identify the authoritative job status. For each report, state whether processing is required or supplementary, which job or phase performs it, and how failures affect availability and pipeline status. -->
 <!-- Describe integrity checks, downstream retrieval, external side effects, and retries where applicable. Distinguish typed report upload from GitLab ingestion and ordinary artifact conditions. -->
 
 ## 3. Prerequisites
