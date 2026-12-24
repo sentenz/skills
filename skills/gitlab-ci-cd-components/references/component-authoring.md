@@ -68,12 +68,11 @@ Detailed implementation guidance for reusable GitLab CI/CD components.
 
 ## 1. Project Layout
 
-Select the layout from the component's implementation requirements rather than directory
-convention alone.
+Choose the layout that supports the component implementation and follows repository conventions.
 
 ### 1.1. Single-File Component
 
-Use one YAML file when the published component has no supporting implementation files accompanying it.
+Use one YAML file when the component requires no supporting implementation files.
 
 ```plaintext
 templates/
@@ -143,7 +142,7 @@ Start with the [minimal working component](../SKILL.md#32-component-specificatio
   > Components cannot use `spec:include`. Declare public inputs directly in the first YAML document.
 
 - Description
-  > Explain the component's effect, not only the external tool it invokes.
+  > Describe the observable result of running the component.
 
 - Interpolation
   > Use `$[[ inputs.<name> ]]` in generated configuration, not in the input contract that declares the input.
@@ -223,27 +222,26 @@ An input without `default` is required by the component.
 ```
 
 > [!NOTE]
-> Require an input when no safe universal value exists. Document its source and security
-classification.
+> Require an input when no safe universal value exists. Document its source and security classification.
 
 > [!WARNING]
 > Never use this mechanism for a password or token. Credentials belong in masked, protected, or scoped CI/CD variables.
 
 ### 3.3. Common Input Groups
 
-Select groups from the component's behavior. The names below are examples. Expose a setting only when a consumer needs to control it.
+Group inputs by their effect on component behavior. Expose a setting only when consumers need to control it.
 
-| Group          | Example Inputs            | Decision                                |
-| -------------- | ------------------------- | --------------------------------------- |
-| Identity       | `job`, `job_prefix`       | How are instances distinguished?        |
-| Execution      | `stage`, `tags`, `image`  | Where and when can the job run?         |
-| Configuration  | `config_file`             | Which settings apply and in what order? |
-| Behavior       | `mode`, `dry_run`         | Which operation should run?             |
-| Resources      | `target`, `service_url`   | Which files or services are used?       |
-| Dependencies   | `needs` or `dependencies` | Which jobs or files are required?       |
-| Outputs        | `output_path`, `format`   | What is delivered and where?            |
-| Failure Policy | `allow_failure`           | Which failures block the pipeline?      |
-| Participation  | `rules`, `schedule`       | Which pipeline events include the job?  |
+| Group          | Example Inputs            | Purpose                                        |
+| -------------- | ------------------------- | ---------------------------------------------- |
+| Identity       | `job`, `job_prefix`       | Distinguish component instances.               |
+| Execution      | `stage`, `tags`, `image`  | Select the stage and execution environment.    |
+| Configuration  | `config_file`             | Define configuration sources and precedence.   |
+| Behavior       | `mode`, `dry_run`         | Select the operation or execution mode.        |
+| Resources      | `target`, `service_url`   | Identify required files or services.           |
+| Dependencies   | `needs` or `dependencies` | Specify upstream jobs or artifacts.            |
+| Outputs        | `output_path`, `format`   | Select the result, format, and destination.    |
+| Failure Policy | `allow_failure`           | Define which failures block the pipeline.      |
+| Participation  | `rules`, `schedule`       | Control which pipeline events include the job. |
 
 ## 4. Job Contract
 
@@ -306,11 +304,16 @@ Start with the tool's native flags, output formats, and exit codes. Skip custom 
 
 ### 4.4. Rules
 
-1. Identify supported sources and conditions, such as merge requests, tags, branch pushes, schedules, or downstream pipelines. Omit custom rules when the default job behavior meets the contract.
-2. Define inclusion, exclusion, manual execution, and blocking policy for each relevant case. Order narrow exceptions before broader matches. If no rule matches, GitLab omits the job.
-3. If consumer rules are accepted, specify whether they replace or extend defaults. Prepend them only when consumers may override later conditions. Test overlaps and avoid introducing duplicate push and merge request pipelines.
+1. Pipeline Sources
+    > Identify supported sources and conditions, including merge requests, tags, branch pushes, schedules, and downstream pipelines. Omit custom rules when the default behavior meets the contract.
 
-For example, a job limited to scheduled runs and default-branch pushes can use the following rules.
+2. Rule Precedence
+    > Define inclusion, exclusion, manual execution, and blocking behavior for each case. Place specific exceptions before broader matches. GitLab omits the job when no rule matches.
+
+3. Consumer Overrides
+    > Specify whether consumer rules replace or extend defaults. Prepend them only when consumers may override later conditions. Test overlapping rules and avoid duplicate push and merge request pipelines.
+
+The following example limits execution to scheduled pipelines and pushes to the default branch.
 
 ```yaml
 rules:
@@ -318,7 +321,8 @@ rules:
   - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 ```
 
-For the optional [schedule input example](#31-types-and-constraints), `never` excludes schedules, `only` excludes other sources, and `always` adds schedules to the otherwise eligible sources. Test each supported mode against the documented fallback.
+> [!NOTE]
+> In the optional [schedule input example](#31-types-and-constraints), `never` excludes schedules, `only` excludes other sources, and `always` adds schedules to the otherwise eligible sources. Test each supported mode against the documented fallback.
 
 ### 4.5. Script Distribution
 
@@ -407,13 +411,19 @@ Prefer a native tool option when available. For more complex validation, use a P
   > GitLab runs `before_script` and `script` together in one shell. Check prerequisites before starting the producer. Capture its status immediately. Name the failing step and resource in diagnostics without exposing sensitive data.
 
 - Shell Boundaries
-  > [Job execution](https://docs.gitlab.com/ci/jobs/job_execution/) starts `after_script` in a new shell with the working directory reset. Reestablish paths from `$CI_PROJECT_DIR`. Do not rely on prior exports, functions, aliases, directory changes, or installations outside the workspace. Persist only necessary state as data in job-owned files. Never source a status file.
+  > [Job execution](https://docs.gitlab.com/ci/jobs/job_execution/) starts `after_script` in a new shell with the working directory reset. Reestablish paths from `$CI_PROJECT_DIR`. Do not rely on prior exports, functions, aliases, directory changes, or installations outside the workspace.
+
+- Execution State
+  > Persist only the required data in job-owned files. Never source a status file.
 
 - Error Policy
-  > By default, a failing or timed-out [after_script](https://docs.gitlab.com/ci/yaml/#after_script) leaves a successful job successful. Check [runner configuration](https://docs.gitlab.com/ci/runners/configure_runners/) for `AFTER_SCRIPT_IGNORE_ERRORS=false`, which can make errors blocking. Verify the effective policy before relying on supplementary processing.
+  > By default, a failure or timeout in [`after_script`](https://docs.gitlab.com/ci/yaml/#after_script) does not change the job status. Check [runner configuration](https://docs.gitlab.com/ci/runners/configure_runners/) for `AFTER_SCRIPT_IGNORE_ERRORS=false`, which can make errors blocking. Verify the effective policy before relying on supplementary processing.
 
 - Interruption
-  > Expect `after_script` on normal completion and `script_failure`. Other failures can bypass it. Cancellation during setup or execution can trigger it on supported versions. Check `CI_JOB_STATUS` for cancellation and require a completed handoff before processing. A job timeout normally skips this phase. Budget `RUNNER_SCRIPT_TIMEOUT` and `RUNNER_AFTER_SCRIPT_TIMEOUT` within the job timeout, leaving time for uploads.
+  > Expect `after_script` on normal completion and `script_failure`. Other failures can bypass it. Cancellation during setup or execution can trigger it on supported versions. Check `CI_JOB_STATUS` for cancellation and verify that the producer recorded its result before processing.
+
+- Timeouts
+  > A job timeout normally skips `after_script`. Budget `RUNNER_SCRIPT_TIMEOUT` and `RUNNER_AFTER_SCRIPT_TIMEOUT` within the job timeout, leaving time for uploads.
 
 - Cleanup
   > Diagnose cleanup failures separately. Remove only owned scratch files and retain validated outputs until collection. If cleanup must affect success, check it in the main execution path. Provide independent recovery for resources that can outlive an interrupted job.
@@ -437,10 +447,17 @@ Use the [GitLab Reports table](../SKILL.md#5-gitlab-reports) to choose the consu
 
 ### 6.3. Report Validation
 
-1. **File** — Use a clean, job-specific output location. Confirm that each required path resolves to a fresh, readable file with the expected encoding and permitted size.
-2. **Structure** — Parse the complete document or text stream. Validate against the supported schema version when available. Check required fields, types, and permitted values.
-3. **Meaning** — Check applicable invariants such as consistent test totals, resolvable source locations, or comparable measurement units. Confirm that GitLab supports the producer's format variant.
-4. **Empty results** — Accept only the format's documented representation after a successful operation. Treat absent, truncated, malformed, or incompatible required output as a failure. Never infer success from a zero-byte file.
+1. File Integrity
+    > Use a clean, job-specific output location. Confirm that each required path resolves to a fresh, readable file with the expected encoding and permitted size.
+
+2. Report Structure
+    > Parse the complete document or text stream. Validate against the supported schema version when available. Check required fields, types, and permitted values.
+
+3. Semantic Validation
+    > Check applicable invariants such as consistent test totals, resolvable source locations, or comparable measurement units. Confirm that GitLab supports the producer's format variant.
+
+4. Empty Results
+    > Accept only the format's documented representation after a successful operation. Treat absent, truncated, malformed, or incompatible required output as a failure. Never infer success from a zero-byte file.
 
 ### 6.4. Artifact Publication and Lifecycle
 
@@ -476,7 +493,8 @@ Classify results using the producer's contract before choosing an [execution pat
 | Validation failure                           | Identify the violated constraint. Keep invalid files outside artifact paths.                                                |
 | Cleanup failure                              | Diagnose the affected resource and apply the [cleanup policy](#54-failure-propagation).                                     |
 
-When both production and required processing fail, record both outcomes. Use a distinct blocking status for processing failures so allowed finding codes cannot mask them. Supplementary failures require visible diagnostics even when the primary result stands. Never fabricate empty reports or suppress errors with a blanket success exit.
+> [!WARNING]
+> If the producer and a required processing step both fail, record both outcomes. Use a distinct blocking status for processing failures so allowed finding codes cannot mask them. Supplementary failures require visible diagnostics even when the primary result stands. Never fabricate empty reports or suppress errors with a blanket success exit.
 
 ### 6.6. Format-Specific Guidance
 
@@ -529,9 +547,13 @@ Use the [GitLab Code Quality format](https://docs.gitlab.com/ci/testing/code_qua
 | `fingerprint`          | Hash normalized rule, relative path, message, and stable source identity. Exclude timestamps, pipeline IDs, workspace prefixes, line-ending differences, and random ordering. |
 | `severity`             | Map explicitly to `info`, `minor`, `major`, `critical`, or `blocker`. Reject unclassifiable values.                                                                           |
 | `location.path`        | Remove known workspace prefixes and emit a repository-relative path without leading `./`.                                                                                     |
-| `location.lines.begin` | Require an actual positive integer line. GitLab also accepts `location.positions.begin.line`. Never invent a location.                                                        |
+| `location.lines.begin` | Require a positive integer source line. GitLab also accepts `location.positions.begin.line`. Never invent a location.                                                        |
 
-Require each entry to be an object with string values for the description, rule ID, fingerprint, severity, and path. Validate every finding against the field contract. Use the [Code Quality fixture](../assets/code-quality-report.json) as a representative example. GitLab displays identical fingerprints from multiple reports as one finding. Test both duplicate suppression and preservation of distinct findings.
+- Field Validation
+  > Validate each finding against the field requirements above. Refer to the [Code Quality fixture](../assets/code-quality-report.json) for an example. Each entry must be an object with string values for the description, rule ID, fingerprint, severity, and path.
+
+- Duplicate Findings
+  > GitLab displays identical fingerprints from multiple reports as one finding. Verify that duplicates collapse and distinct findings remain visible.
 
 ### 6.8. Execution Patterns
 
@@ -655,7 +677,7 @@ quality-process:
 
 ## 7. README Contract
 
-Document the component in a clear and structured manner, providing all necessary details for consumers to understand and use it effectively.
+Document the component from the consumer's perspective.
 
 - Structured Sections
   > Describe the outcome and smallest valid use. Include only supported inputs, dependencies, configuration, outputs, and side effects.
@@ -664,13 +686,13 @@ Document the component in a clear and structured manner, providing all necessary
   > Include only the resources, authentication, and permissions required by the documented operations.
 
 - Admonitions
-  > Use admonitions such as `[!NOTE]`, `[!TIP]`, and `[!WARNING]` to highlight important information, tips, and warnings for the component consumers.
+  > Use `[!NOTE]`, `[!TIP]`, and `[!WARNING]` to highlight information relevant to consumers.
 
 ### 7.1. Project Layout
 
 #### 7.1.1. Directory-Based Component
 
-Use a consumer-oriented README with deterministic structure under a designated component directory for directory-based components.
+Place the component README beside `template.yml` in the component directory.
 
 > [!NOTE]
 > Apply directory-based component documentation from the [Component README Template](../assets/component-readme-template.md), then replace all placeholders and remove inapplicable sections.
@@ -695,9 +717,7 @@ Component directory summary.
 
 #### 7.1.2. Single-File Component
 
-Use a consumer-oriented README with deterministic structure under the component project root for single-file components.
-
-Use a consumer-oriented README with deterministic structure under the component project root for single-file components.
+Document single-file components in the project's root `README.md`.
 
 ```markdown
 # Component Project
@@ -753,7 +773,7 @@ Describe what the component reads, changes, and produces. Link relevant tools, i
 #### 7.3.1. Usage
 
 - Scenario Examples
-  > Add one complete `include:component` example per meaningful consumer scenario, such as validating a file, building a package, publishing documentation, or deploying to a test environment. Keep snippets minimal, executable, and limited to declared inputs with real expected value shapes.
+  > Add one complete `include:component` example per meaningful consumer scenario, such as validating a file, building a package, publishing documentation, or deploying to a test environment. Keep examples executable and use only declared inputs with values of the expected type.
 
 - Report Paths
   > Show the typed report declaration or ordinary artifact path appropriate to the example. Do not imply that an output is published merely because the job writes it into the workspace.
@@ -762,7 +782,7 @@ Describe what the component reads, changes, and produces. Link relevant tools, i
   > Show distinct names and isolated destinations when repeated inclusion is supported. Document any upstream job or artifact relationship using the [dependency guidance](#42-dependencies).
 
 - Feature Boundaries
-  > Document runner, network, credential, and platform prerequisites where the affected example is introduced. Place experimental limitations beside that example instead of burying them in a general note.
+  > Document runner, network, credential, and platform prerequisites alongside the relevant example. Include any experimental limitations.
 
 > [!TIP]
 > Add a custom input example only when it clarifies a meaningful consumer choice. Use an exact release or commit for normal consumption and `$CI_COMMIT_SHA` for self-inclusion. Do not present `~latest` as a stable production pin. Validate each usage snippet as YAML and test representative scenarios in the component project's self-inclusion pipeline. An example is part of the public contract when it exercises a declared input or output.
@@ -778,7 +798,7 @@ For example, the [README check](../SKILL.md#32-component-specification) accepts 
 | `job` | string | `check-readme` | `false`  | Name of the README check job. |
 
 - Accepted Options
-  > List the accepted values for the input, whether it is required, and any constraints on its format or units. Include accepted options, required status, and unit or format constraints when relevant.
+  > List accepted values and any constraints on format or units.
 
 #### 7.3.3. Outputs
 
@@ -929,30 +949,30 @@ Use deterministic fixtures and temporary directories. Isolate environment variab
 | Isolation     | Unrelated consumer jobs, variables, and defaults retain their behavior.         |
 | Compatibility | Supported GitLab versions and runners execute the component as documented.      |
 | Security      | Access is limited to declared operations and sensitive data stays private.      |
-| Regression    | Existing supported uses retain their behavior and fixes have reproducing tests. |
+| Regression    | Existing behavior is preserved and each fix has a regression test. |
 
 ### 9.2. Capability Checks
 
-Select rows from the implemented contract. Test external writes against isolated destinations.
+Apply the checks for each supported capability. Test external writes against isolated destinations.
 
-| Capability         | Required Assertion                                                                                                     |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Inputs             | Test defaults, overrides, boundaries, missing required values, and invalid combinations.                               |
-| Repeated inclusion | Distinct instances avoid job, cache, output, and destination collisions.                                               |
-| Rules              | Exercise eligible, excluded, overlapping, and unmatched cases for each supported mode.                                 |
-| Dependencies       | Verify job order, artifact selection, unavailable services, and optional producers.                                    |
-| Scripts            | Preserve argument boundaries and propagate failures under the declared policy.                                         |
-| Distribution       | A clean consumer resolves the exact tested package without a component checkout.                                       |
-| Outputs            | Verify paths, content, integrity, and absence of stale or partial results.                                             |
-| Artifacts          | Verify publication conditions, access, retention, and downstream retrieval.                                            |
-| External changes   | Confirm the intended destination, permissions, retry behavior, and failure handling.                                   |
-| Reports            | Verify ingestion of valid and empty results. Reject missing, malformed, truncated, or incompatible required output.    |
-| Producer status    | Exercise success, findings, failed tests, and operational errors. Check the original status and report eligibility.    |
-| Phase handoff      | Reject missing, stale, malformed, or incomplete state after setup failure, cancellation, or interruption.              |
-| Processing         | Fail conversion and validation separately. Check diagnostics, blocking policy, and absence of invalid typed artifacts. |
-| Collection         | Verify collection after a failed test or findings. Cleanup preserves valid files and reports its own errors.           |
-| Independent jobs   | Check producer failure, missing transfers, retries, and blocking versus advisory processing failures.                  |
-| Report views       | Check supported aggregation, baseline comparisons, failed tests, and diff annotations.                                 |
+| Capability         | Required Assertion                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Inputs             | Defaults, overrides, and boundary values behave as documented. Missing required inputs and invalid combinations fail.    |
+| Repeated inclusion | Distinct instances avoid job, cache, output, and destination collisions.                                                 |
+| Rules              | Eligible, excluded, overlapping, and unmatched cases follow the policy for each mode.                                    |
+| Dependencies       | Job order, artifact transfers, unavailable services, and optional producers follow the contract.                         |
+| Scripts            | Argument boundaries are preserved and failures propagate according to policy.                                            |
+| Distribution       | A clean consumer resolves the tested package without a component checkout.                                               |
+| Outputs            | Files have the expected paths, content, and integrity. No stale or partial output remains.                               |
+| Artifacts          | Publication, access, retention, and downstream retrieval match the documentation.                                        |
+| External changes   | Writes reach the intended destination with the required permissions. Retries and failures behave as documented.          |
+| Reports            | GitLab ingests valid and empty results. Missing, malformed, truncated, or incompatible required reports fail validation. |
+| Producer status    | Success, findings, failed tests, and operational errors yield the expected status and report eligibility.                |
+| Phase handoff      | Missing, stale, malformed, or incomplete state is rejected after setup failure, cancellation, or interruption.           |
+| Processing         | Conversion and validation failures each produce diagnostics, respect blocking policy, and withhold invalid reports.      |
+| Collection         | Valid reports survive failed tests, findings, and cleanup. Cleanup errors remain visible.                                |
+| Independent jobs   | Producer failures, missing transfers, retries, and blocking or advisory processing follow the declared policy.           |
+| Report views       | Supported views show expected aggregation, baseline comparisons, failed tests, and diff annotations.                     |
 
 ## 10. Release Readiness
 

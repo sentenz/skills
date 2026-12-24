@@ -2,7 +2,8 @@
 
 <!-- markdownlint-disable MD013 MD060 -->
 
-<!-- Describe the outcome and side effects. Replace placeholders, remove unsupported capabilities, and synchronize heading numbers and links. -->
+<!-- Describe the outcome and side effects. Replace placeholders and remove unsupported capabilities. -->
+<!-- Synchronize the heading numbers, table of contents, and links. -->
 Reusable `COMPONENT_PURPOSE` for `SUPPORTED_TARGETS`.
 
 - [1. Details](#1-details)
@@ -30,7 +31,7 @@ Reusable `COMPONENT_PURPOSE` for `SUPPORTED_TARGETS`.
 
 ## 2. Component
 
-Add the component to a consumer project's `.gitlab-ci.yml` with a fully qualified component reference:
+Use a fully qualified component reference in the consumer project's `.gitlab-ci.yml`.
 
 ```plaintext
 $CI_SERVER_FQDN/<project-path>/<component-name>@<version>
@@ -87,8 +88,12 @@ $CI_SERVER_FQDN/<project-path>/<component-name>@<version>
 | `<report>`  | `artifacts:reports:<key>` | `<report-path>`      | `<expiry>`      | When generated, including on failure |
 | `<package>` | Package registry          | `<name-and-version>` | Registry policy | After successful publication         |
 
-<!-- Identify the authoritative job status. For each report, state whether processing is required or supplementary, which job or phase performs it, and how failures affect availability and pipeline status. -->
-<!-- Describe integrity checks, downstream retrieval, external side effects, and retries where applicable. Distinguish typed report upload from GitLab ingestion and ordinary artifact conditions. -->
+<!--
+Identify the job that determines success. For each report, document the processing phase or job,
+whether processing is required or supplementary, and how failures affect availability and pipeline status.
+Distinguish typed report upload, GitLab ingestion, and ordinary artifact conditions.
+Describe applicable integrity checks, downstream retrieval, external side effects, and retries.
+-->
 
 ## 3. Prerequisites
 
@@ -96,7 +101,7 @@ $CI_SERVER_FQDN/<project-path>/<component-name>@<version>
 
 ### 3.1. Resources
 
-- `<Configuration File>`
+- `<configuration-file>`
   > State whether the file is required or optional, how it is discovered, and how component inputs and environment variables take precedence.
 
   ```yaml
@@ -110,7 +115,7 @@ $CI_SERVER_FQDN/<project-path>/<component-name>@<version>
   > Identify external endpoints, artifact storage, and cache behavior needed during the job.
 
 - Supporting Assets
-  > Link repository-local policies, rules, scripts, and fixtures with relative links when consumers can supply or override them.
+  > Use relative links for repository policies, rules, scripts, and fixtures that consumers can supply or override.
 
 ### 3.2. Authentication
 

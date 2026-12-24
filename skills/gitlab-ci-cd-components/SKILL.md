@@ -53,10 +53,10 @@ Instructions for AI coding agents that create, modify, review, test, and documen
 ## 2. Principles
 
 - Inspect Local Conventions
-  > Inspect available templates, documentation, pipeline configuration, and project tooling. Preserve compatible public names and behavior.
+  > Review existing templates, documentation, pipeline configuration, and project tooling. Preserve compatible public names and behavior.
 
 - Scope Requirements
-  > Apply contract, isolation, security, and compatibility checks to every component. Add checks for the capabilities it implements. Treat sample input names, commands, and policies as examples.
+  > Apply contract, isolation, security, and compatibility checks to every component. Add checks for the capabilities it implements. Adapt example inputs, commands, and policies to the project.
 
 - Portability
   > Use GitLab predefined variables and inputs instead of hard-coded instance URLs, project paths, registries, or consumer-specific stages.
@@ -80,10 +80,10 @@ Instructions for AI coding agents that create, modify, review, test, and documen
   > Keep pipeline configuration declarative. Prefer native tool capabilities, isolate orchestration from program logic, and supply execution-specific settings at the job boundary.
 
 - Preserve Failures
-  > Diagnose every failure. Propagate failures that the component contract makes blocking. Do not use broad `|| true`, empty exception handlers, or success-shaped empty reports to hide failures.
+  > Report failures and propagate them according to the component contract. Never conceal errors with a blanket `|| true`, an empty exception handler, or a fabricated report.
 
 - Synchronize the Contract
-  > Treat the template, root README, per-component documentation, and self-inclusion tests as one public contract. Update all affected surfaces together.
+  > Treat the template, root README, per-component documentation, and self-inclusion tests as one public contract. Update them together.
 
 ## 3. Component Contract
 
@@ -100,8 +100,7 @@ A component is a self-contained pipeline configuration unit located under `templ
 
     > [!NOTE]
     > Only `templates/component.yml` or `templates/component/template.yml` is published as component
-    configuration. Files beside a directory-based `template.yml` support development but are not
-    bundled for consumers.
+    > configuration. GitLab does not bundle neighboring files for consumers.
 
     - Single-File Layout
       > Use a single file when the published component requires no supporting files.
@@ -112,7 +111,7 @@ A component is a self-contained pipeline configuration unit located under `templ
       ```
 
     - Directory-Based Layout
-      > Use a component directory when a Dockerfile, script, test fixture, or dedicated documentation must live beside the template:
+      > Use a component directory to keep a Dockerfile, scripts, fixtures, or documentation beside the template.
 
       ```plaintext
       templates/
@@ -217,13 +216,19 @@ Treat inputs as a public application programming interface. Expose observable be
 ### 4.2. Scripts
 
 - Language Selection
-  > Prefer Shell for environment setup, filesystem operations, and CLI orchestration. Prefer Python for structured data, report conversion, validation, complex control flow, and reusable logic. Weigh semantic complexity, portability, runtime availability, maintainability, and testability. Avoid line-count thresholds and require an operational benefit for another interpreter.
+  > Prefer Shell for environment setup, filesystem operations, and CLI orchestration. Prefer Python for structured data, report conversion, validation, complex control flow, and reusable logic. Base the choice on semantic complexity, portability, runtime availability, maintainability, and testability.
+
+  > [!NOTE]
+  > Avoid line-count thresholds. Introduce another interpreter only when it provides an operational benefit.
 
 - Implementation
-  > Keep simple sequential commands inline when easy to verify. Extract substantial or reusable logic, or logic that benefits from isolated tests, into independently executable scripts. Define inputs, outputs, dependencies, and exit statuses.
+  > Keep simple, easily verified command sequences inline. Extract substantial, reusable, or independently testable logic into standalone scripts. Define inputs, outputs, dependencies, and exit statuses.
 
 - Runtime
-  > Declare interpreter versions, Shell dialects, and runtime dependencies. Prefer preinstalled, pinned tools and the Python standard library. Pin any packages installed at job runtime. Deliver the tested implementation in a versioned image or by immutable reference. Keep test and development tools outside the runtime unless required for the job.
+  > Declare interpreter versions, Shell dialects, and runtime dependencies. Prefer preinstalled, pinned tools and the Python standard library. Pin any packages installed at job runtime. Keep test and development tools outside the runtime unless the job requires them.
+
+- Distribution
+  > Deliver the tested implementation in a versioned image or by immutable reference.
 
 #### 4.2.1. Execution Phases
 
@@ -236,9 +241,10 @@ Prefer a single job per component. Separate responsibilities through execution p
   > Run the primary operation. Include mandatory processing when its failure must affect this job. Preserve the tool's status when processing succeeds.
 
 - `after_script`
-  > Prefer this phase for independent diagnostics, normalization, supplementary report conversion or validation, and cleanup when the primary result is authoritative. It runs in a fresh shell before artifact upload. By default, its failure leaves a successful job successful. Persist state in job-owned files and verify runner error settings.
+  > Prefer this phase for independent diagnostics, normalization, supplementary report conversion or validation, and cleanup when the primary result is authoritative. It runs in a fresh shell before artifact upload. By default, failures in this phase do not change the job status. Persist state in job-owned files and verify runner error settings.
 
-Add a job only when a documented requirement cannot be met within one job. See [Execution Patterns](references/component-authoring.md#68-execution-patterns).
+> [!NOTE]
+> Add a second job only when a documented requirement prevents single-job execution. See [Execution Patterns](references/component-authoring.md#68-execution-patterns).
 
 ### 4.3. Handle Commands and Data Safely
 
@@ -260,7 +266,11 @@ Add a job only when a documented requirement cannot be met within one job. See [
 
 ### 4.4. Define Rules
 
-Define when the job participates and when it must be excluded. Order [job rules](https://docs.gitlab.com/ci/jobs/job_rules/) by intended precedence. The first matching rule decides the outcome. Document whether consumer rules can override defaults and test conflicting and unmatched conditions. See [Rules](references/component-authoring.md#44-rules).
+- Rule Precedence
+  > Define when the job runs or is excluded. Order [job rules](https://docs.gitlab.com/ci/jobs/job_rules/) by precedence. GitLab applies the first matching rule.
+
+- Consumer Overrides
+  > Document whether consumer rules can override defaults. Test overlapping conditions and cases where no rule matches. See [Rules](references/component-authoring.md#44-rules).
 
 ### 4.5. Outputs and Artifacts
 
@@ -268,7 +278,7 @@ Define when the job participates and when it must be excluded. Order [job rules]
   > Identify each consumer-visible result, including generated files, build products, packages, documentation, diagnostics, reports, and external changes. Document its destination, availability, integrity checks, and behavior on failure. A check may communicate its outcome through job status alone.
 
 - Delivery
-  > Use `artifacts:paths` for files needed after a job and [GitLab Reports](#5-gitlab-reports) for typed results. Identify downstream consumers and any transfer dependencies. For external publication, document the destination, version, required authority, and behavior on retry.
+  > Use `artifacts:paths` for files needed after a job and [GitLab Reports](#5-gitlab-reports) for typed results. Identify downstream consumers and any transfer dependencies. For external publication, document the destination, version, required permissions, and behavior on retry.
 
 - Lifecycle
   > Choose collision-free names and project-relative artifact paths. Publish complete outputs, restrict access to intended readers, and set retention to cover downstream use. Set `artifacts:when` according to the purpose of the ordinary archive. Exclude secrets and stale files.
@@ -292,16 +302,17 @@ Select a [testing and quality report](https://docs.gitlab.com/ci/testing/#testin
   > Prefer native output. Follow [Report Integration](references/component-authoring.md#6-report-integration) for conversion, validation, and format-specific constraints. Publish only fresh, valid results. Never substitute empty output for an error.
 
 - Publication
-  > Declare typed reports under `artifacts:reports`. GitLab uploads available report artifacts regardless of `artifacts:when`. Use `artifacts:paths` for downloadable files and `artifacts:expose_as` for a merge request link. Fail-fast execution controls pipeline behavior independently of reporting.
+  > Declare typed reports under `artifacts:reports`. GitLab uploads available report artifacts regardless of `artifacts:when`. Use `artifacts:paths` for downloadable files and `artifacts:expose_as` for a merge request link.
+
+  > [!NOTE]
+  > Fail-fast execution controls pipeline behavior independently of reporting.
 
 - Verification
   > Preserve test and tool failures. Fail visibly when required reporting fails. Verify ingestion in the intended GitLab view and provide comparable target-branch results when a baseline is required.
 
 ### 5.1. Unit Test Reports
 
-Use `artifacts:reports:junit` for JUnit-compatible XML produced by a test
-runner. The path value may be a single file, a glob, or an array of files and
-patterns; it must resolve to XML files rather than a directory.
+Use `artifacts:reports:junit` for JUnit-compatible XML from a test runner. Specify a file, a glob, or an array of files and patterns. Each path must resolve to XML files.
 
 ```yaml
 artifacts:
@@ -364,7 +375,7 @@ Write the root `README.md` for component consumers and the CI/CD Catalog.
 
 4. Component Usage
 
-   Organize usage around consumer decisions before listing examples. Describe the choices that affect execution and outputs. State supported values and command-specific limitations next to the input that controls them.
+   Explain choices that affect execution and outputs before listing examples. State supported values and command-specific limitations next to the input that controls them.
 
    ```yaml
    include:
@@ -375,10 +386,10 @@ Write the root `README.md` for component consumers and the CI/CD Catalog.
      > Add complete, executable examples only for distinct consumer scenarios. Supply every required input and use the smallest example that demonstrates each behavior.
 
    - Repeated Inclusion
-     > Show how supported instances avoid name and output collisions. Use repeated examples only when collision-free inclusion is meaningful.
+     > For components that support repeated inclusion, show how to avoid job name and output collisions.
 
    - Experimental Features
-     > Put experimental requirements and limitations beside the affected usage example rather than in a distant general note.
+     > Document experimental requirements and limitations beside the affected example.
 
    > [!TIP]
    > Keep custom examples synchronized with declared inputs, validate every snippet as YAML, and document how to retrieve results. Prefer an exact release or commit for consumers and `$CI_COMMIT_SHA` for self-inclusion.
@@ -393,7 +404,7 @@ Write the root `README.md` for component consumers and the CI/CD Catalog.
 
 7. Prerequisites
 
-    Document resources, runner capabilities, authentication, and least-privilege permissions. Do not render secret values in examples or logs.
+   Document resources, runner capabilities, authentication, and least-privilege permissions. Do not render secret values in examples or logs.
 
 8. Configuration
 
@@ -405,11 +416,11 @@ Apply the relevant steps in order. Return to an earlier step when a quality gate
 
 1. Inspect
 
-    Inspect the repository and discover its [validation commands](#8-commands). Record public names, inputs, rules, images, reports, and test conventions.
+    Identify the repository's [validation commands](#8-commands). Record public names, inputs, rules, images, reports, and test conventions.
 
 2. Define the Contract
 
-    Identify consumers, required behavior, inputs, outputs, security boundaries, runner requirements, and versioning relationship.
+    Identify consumers, expected behavior, inputs, outputs, security boundaries, and requirements for runners and versioning.
 
 3. Select the Layout
 
@@ -440,8 +451,8 @@ Apply the relevant steps in order. Return to an earlier step when a quality gate
 
 8. Self-Inclusion Coverage
 
-    - `.gitlab-ci.yml`
-      > Include the component from `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Supply required inputs. Exercise the applicable [testing matrix](references/component-authoring.md#9-testing-matrix).
+    - Component Revision
+      > Include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Supply required inputs and run the applicable checks in the [testing matrix](references/component-authoring.md#9-testing-matrix).
 
       ```yaml
       include:
@@ -454,7 +465,7 @@ Apply the relevant steps in order. Return to an earlier step when a quality gate
 
 10. Verify
 
-    Run the smallest available validation commands that cover the change. Confirm runner compatibility, failure propagation, and promised results in an actual GitLab consumer pipeline.
+    Run the smallest available validation commands that cover the change. Confirm runner compatibility, failure propagation, and documented outputs in an actual GitLab consumer pipeline.
 
 ## 8. Commands
 
