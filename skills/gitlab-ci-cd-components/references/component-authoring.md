@@ -537,7 +537,7 @@ Require each entry to be an object with string values for the description, rule 
 
 #### 6.8.1. Supplementary Processing
 
-Use this pattern when the scanner determines job status. On success (0) or findings (1), the example `publish-quality` command converts the raw output and publishes the final file only after validation.
+Use `after_script` when the scanner determines job status. On success (`0`) or findings (`1`), the example `publish-quality` command converts the raw output and publishes the final file only after validation.
 
 ```yaml
 quality-scan:
@@ -569,11 +569,18 @@ quality-scan:
       codequality: quality-final.json
 ```
 
-`CI_JOB_STATUS` alone cannot distinguish findings from a tool error. The job ID rejects a stale handoff. Do not rely on a job token remaining valid after cancellation. Under the [default runner policy](#54-failure-propagation), a failed converter or validator leaves the scanner result intact. If the runner makes such failures blocking, verify that the effective policy meets the component contract.
+- Execution State
+  > Read the scanner's exit code from the status file. Check the job ID to reject stale results. `CI_JOB_STATUS` alone cannot distinguish findings from execution errors.
+
+- Failure Policy
+  > Under the [default runner policy](#54-failure-propagation), conversion or validation failures leave the scanner result intact. Verify that any runner overrides preserve the component contract.
+
+> [!NOTE]
+> Skip conversion after cancellation. The job token may no longer be valid.
 
 #### 6.8.2. Mandatory Processing
 
-Use one job when a valid report is a required output. A processing error takes precedence over findings in this example. Log both statuses and ensure processing codes remain blocking.
+Use `script` when the job must produce a valid report. Keep scanning and reporting in the same job.
 
 ```yaml
 quality-check:
@@ -598,11 +605,17 @@ quality-check:
       codequality: quality-final.json
 ```
 
+- Exit Status
+  > Return the scanner status after successful processing. Stop immediately on a scanner error that invalidates the output.
+
+- Processing Failure
+  > Log both statuses. In this example, a processing error takes precedence over findings. Ensure that processing failures remain blocking.
+
 #### 6.8.3. Independent Jobs
 
-Use a second job only when one job cannot satisfy a documented requirement, such as retrying conversion without repeating an expensive scan or using an incompatible runtime. Account for the extra scheduling, artifact transfer, permissions, and failure handling.
+Prefer a single job. Add a second job only when a documented requirement demands independent retries or an incompatible runtime. Account for scheduling, artifact transfer, permissions, and failure handling.
 
-In this example, independent retries are required. Only successful scans supply raw output. The processing job can retry while the artifact remains available.
+In this example, the processing job can retry conversion without repeating an expensive scan.
 
 ```yaml
 quality-produce:
@@ -628,7 +641,17 @@ quality-process:
       codequality: quality-final.json
 ```
 
-Use a clean receiving workspace because GitLab restores artifacts before `before_script`. Restrict access to raw data and review it for secrets before transfer. Processing blocks the pipeline by default. Set `allow_failure: true` only on the processing job when its failure is advisory. If non-zero findings must yield a report, prefer a same-job pattern. Uploading ordinary artifacts with `when: always` alone does not ensure a downstream job runs after failure.
+- Artifact Transfer
+  > Only successful scans supply raw output. Retry processing while the artifact remains available. Use a clean workspace because GitLab restores artifacts before `before_script`.
+
+- Access Control
+  > Restrict access to raw data and check it for secrets before transfer.
+
+- Failure Policy
+  > Processing blocks the pipeline by default. Set `allow_failure: true` only on the processing job when its failure is advisory.
+
+> [!NOTE]
+> Prefer a single job when non-zero findings must yield a report. Setting `when: always` on ordinary artifacts does not guarantee that a downstream job runs after failure.
 
 ## 7. README Contract
 
@@ -850,21 +873,50 @@ Use deterministic fixtures and temporary directories. Isolate environment variab
 
 ### 8.3. Integration Testing
 
-Exercise applicable job commands, scripts, services, and tools in a clean workspace using the supported runtime. Verify executable paths, permissions, argument boundaries, environment mappings, file creation, and exit codes. Apply [Report Validation](#63-report-validation) to the generated files, including repeated runs in the same workspace. Run setup and execution together, then launch a fresh shell for supplementary work with only job variables and workspace files. Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
+- Runtime Environment
+  > Run the job commands, scripts, services, and tools in a clean workspace using the supported runtime. Verify executable paths, permissions, argument boundaries, environment variables, and exit codes.
+
+- Execution Phases
+  > Run setup and primary execution in the same shell. Start a fresh shell for supplementary work with only job variables and workspace files.
+
+- Output Validation
+  > Check file creation and apply [Report Validation](#63-report-validation). Repeat the run in the same workspace to detect stale output.
+
+- Local Execution
+  > Exercise local GitLab CI execution where supported. Record differences from GitLab Runner.
 
 ### 8.4. Component Testing
 
-Self-include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [testing matrix](#9-testing-matrix) in GitLab. Also use a representative consumer project on supported runners to detect accidental reliance on the component checkout. On supported GitLab and Runner versions, verify pipeline status, runner error settings, cancellation, timeout, authentication, artifact collection, and ingestion as applicable. Exercise blocking failures in an isolated pipeline using the supported failure policy and verify non-blocking behavior separately where supported.
+- Self-Inclusion
+  > Include the component at `$CI_COMMIT_SHA` in `.gitlab-ci.yml`. Run the [testing matrix](#9-testing-matrix) in GitLab.
+
+- Consumer Compatibility
+  > Use a representative consumer project on supported runners to detect accidental reliance on the component checkout. Verify authentication, artifact collection, and report ingestion where applicable.
+
+- Pipeline Behavior
+  > Check pipeline status, runner error settings, cancellation, and timeouts on supported GitLab and Runner versions. Exercise blocking failures in an isolated pipeline. Test supported non-blocking policies separately.
 
 ### 8.5. Regression Testing
 
-For each defect, add a reproducer at the lowest layer that exposes it. Retain representative input and expected output fixtures for conversion, normalization, and validation. Compare repeated runs for deterministic output and stable identifiers where applicable. Protect existing inputs, defaults, report formats, and exit semantics.
+- Defect Reproduction
+  > Add a regression test at the lowest layer that reproduces each defect.
+
+- Fixtures
+  > Retain representative inputs and expected outputs for conversion, normalization, and validation. Compare repeated runs for deterministic output and stable identifiers where applicable.
+
+- Backward Compatibility
+  > Verify that existing inputs, defaults, report formats, and exit semantics retain their documented behavior.
 
 ### 8.6. Test Reports and Coverage
 
-Prefer native JUnit XML or a maintained reporter. For Python, `pytest --junitxml=junit.xml` can be combined with `--cov=scripts --cov-report=xml:coverage.xml` using [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/reporting.html) when running from the example component directory. Alternatively, use [coverage.py](https://coverage.readthedocs.io/en/latest/commands/cmd_xml.html) to export Cobertura XML.
+- Test Results
+  > Prefer native JUnit XML or a maintained reporter. For Python, use `pytest --junitxml=junit.xml` to generate test results.
 
-Publish supported JUnit and meaningful coverage outputs with [GitLab report declarations](../SKILL.md#51-unit-test-reports) using paths relative to the project root. Preserve the test result and apply the [report failure policy](#65-failure-propagation) independently. Use uncovered branches to guide new cases.
+- Coverage
+  > From the example component directory, add `--cov=scripts --cov-report=xml:coverage.xml` with [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/reporting.html) or export Cobertura XML with [coverage.py](https://coverage.readthedocs.io/en/latest/commands/cmd_xml.html). Use uncovered branches to guide new test cases.
+
+- Publication
+  > Publish supported JUnit and meaningful coverage outputs through [GitLab report declarations](../SKILL.md#51-unit-test-reports). Use project-relative paths. Preserve the test result and apply the [report failure policy](#65-failure-propagation) independently.
 
 ## 9. Testing Matrix
 
@@ -906,13 +958,31 @@ Select rows from the implemented contract. Test external writes against isolated
 
 ### 10.1. Versioning and Distribution
 
-1. Verify the release revision against the [testing matrix](#9-testing-matrix) and confirm a clean consumer can resolve it.
-2. Compare public inputs, defaults, job behavior, permissions, outputs, and exit semantics with the previous version. Document migrations and use a major version for breaking changes under semantic versioning.
-3. Verify that pinned dependencies and any distributed images or bundles match the tested artifacts. Check availability with consumer permissions.
-4. Synchronize usage examples, supported versions, release notes, and applicable license and contribution information. Follow the repository's release process. Project components can be consumed by exact tag or SHA without catalog publication.
+1. Release Revision
+    > Verify the release revision against the [testing matrix](#9-testing-matrix). Confirm that a clean consumer project can resolve it.
+
+2. Compatibility
+    > Compare public inputs, defaults, job behavior, permissions, outputs, and exit semantics with the previous version. Document migrations and use a major version for breaking changes under semantic versioning.
+
+3. Distribution
+    > Confirm that pinned dependencies and distributed images or bundles match the tested artifacts. Verify access with consumer permissions.
+
+4. Documentation
+    > Synchronize usage examples, supported versions, release notes, and applicable license and contribution information. Follow the repository's release process.
+
+> [!NOTE]
+> Consumers can reference project components by exact tag or commit SHA without catalog publication.
 
 ### 10.2. CI/CD Catalog Publication
 
-For [catalog publication](https://docs.gitlab.com/ci/components/), verify that the project is enabled as a catalog resource and has a description. Check the tagged commit for a root `README.md`, at least one valid component under `templates/`, and complete component and input descriptions.
+1. Project Eligibility
+    > Verify that the project is enabled as a [catalog resource](https://docs.gitlab.com/ci/components/) and has a description.
 
-Test the semantic version tag before publishing. Use a CI job with the `release` keyword or, where supported, publish an existing release through the CI/CD Catalog API. Confirm the intended version appears in the catalog and resolves from a consumer project.
+2. Tagged Content
+    > Check the tagged commit for a root `README.md`, at least one valid component under `templates/`, and complete component and input descriptions.
+
+3. Publication
+    > Test the semantic version tag before publishing. Use a CI job with the `release` keyword or, where supported, publish an existing release through the CI/CD Catalog API.
+
+4. Consumer Verification
+    > Confirm that the intended version appears in the catalog and resolves from a consumer project.
