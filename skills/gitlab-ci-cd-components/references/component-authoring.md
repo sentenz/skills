@@ -488,6 +488,26 @@ Apply [Failure Propagation](#54-failure-propagation) to each producer's document
 - [Code Coverage](https://docs.gitlab.com/ci/testing/code_coverage/coverage_visualization/)
   > Match `coverage_format` to `cobertura` or `jacoco`. A wildcard `path` merges matching reports. Verify paths against changed files for diff annotations. Keep each Cobertura file within 10 MiB and 100 `<source>` nodes. Use the separate `coverage` keyword for a percentage.
 
+- [Code Quality](https://docs.gitlab.com/ci/testing/code_quality/)
+  > Publish a JSON array through `artifacts:reports:codequality`. This example shows one finding. See [Code Quality Reports](#67-code-quality-reports) for field requirements and fingerprint rules.
+
+  ```json
+  [
+    {
+      "description": "'unused' is assigned a value but never used.",
+      "check_name": "no-unused-vars",
+      "fingerprint": "7815696ecbf1c96e6894b779456d330e",
+      "severity": "minor",
+      "location": {
+        "path": "lib/index.js",
+        "lines": {
+          "begin": 42
+        }
+      }
+    }
+  ]
+  ```
+
 - [Accessibility](https://docs.gitlab.com/ci/testing/accessibility_testing/)
   > Use the GitLab Pa11y integration's JSON output for the configured pages. The merge request can display results from multiple accessibility reports.
 
