@@ -2,7 +2,7 @@
 name: gitlab-ci-cd-components
 description: Create, revise, review, test, or document reusable GitLab CI/CD components. Use for templates/*.yml, templates/*/template.yml, spec:inputs, include:component, component jobs and Shell or Python scripts, GitLab reports, component READMEs, and CI/CD Catalog releases.
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   category: "ci-cd"
   domain: "gitlab"
 ---
