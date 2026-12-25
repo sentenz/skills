@@ -18,11 +18,25 @@ Use this workflow for reusable [GitLab CI/CD components](https://docs.gitlab.com
 
 ## 1. Workflow
 
-1. Inspect the requested change, existing templates, README, pipeline, and repository tooling. Identify supported GitLab versions, runners, and consumer expectations.
-2. Define the affected contract. Record public names, inputs, defaults, rules, permissions, outputs, and failure behavior. For reviews, compare the proposed behavior with the current contract and report findings with supporting evidence.
-3. Select only the resources needed for the current decision. For implementation, define the specification before the jobs. Keep the template, self-inclusion tests, and consumer documentation synchronized.
-4. Run the smallest checks that cover the change. Parse YAML and validate fixtures before expensive jobs. For component changes, exercise self-inclusion at `$CI_COMMIT_SHA` with required inputs and verify behavior in a clean consumer pipeline.
-5. Check the applicable quality gates. Correct defects and repeat affected checks. Report evidence, skipped checks, and any remaining uncertainty.
+1. Inspect
+
+    Inspect the requested change, existing templates, README, pipeline, and repository tooling. Identify supported GitLab versions, runners, and consumer expectations.
+
+2. Define the Contract
+
+    Define the affected contract. Record public names, inputs, defaults, rules, permissions, outputs, and failure behavior. For reviews, compare the proposed behavior with the current contract and report findings with supporting evidence.
+
+3. Select Resources
+
+    Select only the resources needed for the current decision. For implementation, define the specification before the jobs. Keep the template, self-inclusion tests, and consumer documentation synchronized.
+
+4. Validate
+
+    Run the smallest checks that cover the change. Parse YAML and validate fixtures before expensive jobs. For component changes, exercise self-inclusion at `$CI_COMMIT_SHA` with required inputs and verify behavior in a clean consumer pipeline.
+
+5. Verify
+
+    Check the applicable quality gates. Correct defects and repeat affected checks. Report evidence, skipped checks, and any remaining uncertainty.
 
 ## 2. Task Resources
 
@@ -41,12 +55,23 @@ Open a resource only when its condition applies. Combine rows for changes that s
 
 ## 3. Mandatory Constraints
 
-- Use `templates/<component>.yml` for standalone YAML or `templates/<component>/template.yml` for a component with supporting files. GitLab publishes only the template. Deliver scripts in a versioned image or by immutable reference.
-- Declare the full contract in `spec`. Expose only meaningful, typed consumer choices with safe defaults where possible. Preserve released names and behavior unless a breaking change and migration are intentional.
-- Use GitLab predefined variables for portability. Keep configuration job-local. Avoid pipeline-wide keywords and namespace jobs, hidden templates, caches, and outputs to prevent collisions across inclusions.
-- Pin dependencies and images where practical. Minimize privileges. Keep secrets in protected, masked CI/CD variables and out of inputs, logs, examples, and artifacts.
-- Map dynamic inputs to job variables. Validate values, quote arguments, and parse arrays structurally. Never evaluate arbitrary input as shell code.
-- Propagate failures according to the contract. Never suppress errors indiscriminately or fabricate reports. Publish only fresh, complete, validated outputs to declared destinations.
+- Component Layout and Distribution
+  > Use `templates/<component>.yml` for standalone YAML or `templates/<component>/template.yml` for a component with supporting files. GitLab publishes only the template. Deliver scripts in a versioned image or by immutable reference.
+
+- Public Contract
+  > Declare the full contract in `spec`. Expose only meaningful, typed consumer choices with safe defaults where possible. Preserve released names and behavior unless a breaking change and migration are intentional.
+
+- Portability and Isolation
+  > Use GitLab predefined variables for portability. Keep configuration job-local. Avoid pipeline-wide keywords and namespace jobs, hidden templates, caches, and outputs to prevent collisions across inclusions.
+
+- Dependencies and Credentials
+  > Pin dependencies and images where practical. Minimize privileges. Keep secrets in protected, masked CI/CD variables and out of inputs, logs, examples, and artifacts.
+
+- Input Handling
+  > Map dynamic inputs to job variables. Validate values, quote arguments, and parse arrays structurally. Never evaluate arbitrary input as shell code.
+
+- Failure Propagation and Output Integrity
+  > Propagate failures according to the contract. Never suppress errors indiscriminately or fabricate reports. Publish only fresh, complete, validated outputs to declared destinations.
 
 ## 4. Quality Gates
 

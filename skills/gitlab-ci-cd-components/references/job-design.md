@@ -82,13 +82,16 @@ Start with the tool's native flags, output formats, and exit codes. Skip custom 
 ### 1.4. Rules
 
 1. Pipeline Sources
-    > Identify supported sources and conditions, including merge requests, tags, branch pushes, schedules, and downstream pipelines. Omit custom rules when the default behavior meets the contract.
+
+    Identify supported sources and conditions, including merge requests, tags, branch pushes, schedules, and downstream pipelines. Omit custom rules when the default behavior meets the contract.
 
 2. Rule Precedence
-    > Define inclusion, exclusion, manual execution, and blocking behavior for each case. Place specific exceptions before broader matches. GitLab omits the job when no rule matches.
+
+    Define inclusion, exclusion, manual execution, and blocking behavior for each case. Place specific exceptions before broader matches. GitLab omits the job when no rule matches.
 
 3. Consumer Overrides
-    > Specify whether consumer rules replace or extend defaults. Prepend them only when consumers may override later conditions. Test overlapping rules and avoid duplicate push and merge request pipelines.
+
+    Specify whether consumer rules replace or extend defaults. Prepend them only when consumers may override later conditions. Test overlapping rules and avoid duplicate push and merge request pipelines.
 
 The following example limits execution to scheduled pipelines and pushes to the default branch.
 

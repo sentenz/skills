@@ -47,16 +47,20 @@ Check the [report type reference](https://docs.gitlab.com/ci/yaml/artifacts_repo
 ### 1.3. Report Validation
 
 1. File Integrity
-    > Use a clean, job-specific output location. Confirm that each required path resolves to a fresh, readable file with the expected encoding and permitted size.
+
+    Use a clean, job-specific output location. Confirm that each required path resolves to a fresh, readable file with the expected encoding and permitted size.
 
 2. Report Structure
-    > Parse the complete document or text stream. Validate against the supported schema version when available. Check required fields, types, and permitted values.
+
+    Parse the complete document or text stream. Validate against the supported schema version when available. Check required fields, types, and permitted values.
 
 3. Semantic Validation
-    > Check applicable invariants such as consistent test totals, resolvable source locations, or comparable measurement units. Confirm that GitLab supports the producer's format variant.
+
+    Check applicable invariants such as consistent test totals, resolvable source locations, or comparable measurement units. Confirm that GitLab supports the producer's format variant.
 
 4. Empty Results
-    > Accept only the format's documented representation after a successful operation. Treat absent, truncated, malformed, or incompatible required output as a failure. Never infer success from a zero-byte file.
+
+    Accept only the format's documented representation after a successful operation. Treat absent, truncated, malformed, or incompatible required output as a failure. Never infer success from a zero-byte file.
 
 ### 1.4. Artifact Publication and Lifecycle
 
