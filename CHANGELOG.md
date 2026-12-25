@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.25.1](https://github.com/sentenz/skills/compare/v1.25.0...v1.25.1) (2026-12-25)
+
+### Bug Fixes
+
+* **gitlab-ci-cd-components:** load guidance by task ([#195](https://github.com/sentenz/skills/issues/195)) ([c0413cc](https://github.com/sentenz/skills/commit/c0413ccd7a8cac058fcd9ad984e420a4b86f3299))
+
 ## [1.25.0](https://github.com/sentenz/skills/compare/v1.24.1...v1.25.0) (2026-12-25)
 
 ### Features
