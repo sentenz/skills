@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.25.0](https://github.com/sentenz/skills/compare/v1.24.1...v1.25.0) (2026-12-25)
+
+### Features
+
+* **skill:** generalize GitLab component design, scripting, and reporting ([#191](https://github.com/sentenz/skills/issues/191)) ([6b2086a](https://github.com/sentenz/skills/commit/6b2086afef6c23cc8c15e6cbabb98460e1e9decb))
+
 ## [1.24.1](https://github.com/sentenz/skills/compare/v1.24.0...v1.24.1) (2026-12-23)
 
 ### Bug Fixes
